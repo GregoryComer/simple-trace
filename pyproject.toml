@@ -1,0 +1,25 @@
+[build-system]
+requires = ["scikit-build-core>=0.10"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "simple-trace"
+version = "0.1.0"
+description = "Experimental PyTorch-native structural tracer"
+requires-python = ">=3.12,<3.13"
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "License :: Other/Proprietary License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: C++",
+]
+
+[tool.scikit-build]
+build-dir = "build/{wheel_tag}"
+wheel.packages = ["src/simple_trace"]
+cmake.version = ">=3.20"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
