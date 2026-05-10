@@ -1,0 +1,9 @@
+from typing import NewType
+
+BlockId = NewType("BlockId", int)
+ExternId = NewType("ExternId", int)
+FuncId = NewType("FuncId", int)
+HeapId = NewType("HeapId", int)
+OpId = NewType("OpId", int)
+TypeId = NewType("TypeId", int)
+ValueId = NewType("ValueId", int)

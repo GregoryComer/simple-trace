@@ -1,0 +1,62 @@
+from dataclasses import dataclass
+from enum import StrEnum
+
+from .ids import OpId, ValueId
+
+
+class OpKind(StrEnum):
+    # Object / function construction
+    MAKE_FUNCTION = "make_function"
+    MAKE_TUPLE = "make_tuple"
+    MAKE_LIST = "make_list"
+    MAKE_DICT = "make_dict"
+    MAKE_SET = "make_set"
+    MAKE_SLICE = "make_slice"
+
+    # Destructuring / iteration
+    UNPACK_SEQUENCE = "unpack_sequence"
+    UNPACK_EX = "unpack_ex"
+    GET_ITER = "get_iter"
+    ITER_NEXT = "iter_next"
+
+    # Object / container access
+    GET_ATTR = "get_attr"
+    SET_ATTR = "set_attr"
+    DEL_ATTR = "del_attr"
+    GET_ITEM = "get_item"
+    SET_ITEM = "set_item"
+    DEL_ITEM = "del_item"
+
+    # Container mutation
+    LIST_APPEND = "list_append"
+    LIST_EXTEND = "list_extend"
+    SET_ADD = "set_add"
+    SET_UPDATE = "set_update"
+    DICT_UPDATE = "dict_update"
+    DICT_MERGE = "dict_merge"
+
+    # Python runtime predicates / conversions
+    TO_BOOL = "to_bool"
+    LEN = "len"
+    CONTAINS = "contains"
+    TYPE_OF = "type_of"
+    ISINSTANCE = "isinstance"
+
+    # Scalar / object operators
+    UNARY_OP = "unary_op"
+    BINARY_OP = "binary_op"
+    INPLACE_OP = "inplace_op"
+    COMPARE_OP = "compare_op"
+
+    # Calls
+    CALL = "call"
+    CALL_EX = "call_ex"
+    CALL_EXTERN = "call_extern"
+
+
+@dataclass(frozen=True, slots=True)
+class Op:
+    id: OpId
+    kind: OpKind
+    results: tuple[ValueId, ...]
+    args: tuple[ValueId, ...]

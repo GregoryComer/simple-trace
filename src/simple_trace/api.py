@@ -6,9 +6,8 @@ from dataclasses import dataclass
 import torch
 
 from .config import TraceOptions
-from .tracer import Tracer
 from ._native import install_eval_frame, remove_eval_frame
-
+from .tracer import Tracer
 
 @dataclass(frozen=True, slots=True)
 class TracePackage:
@@ -29,4 +28,3 @@ def trace(
         module(*args, **kwargs)
     finally:
         remove_eval_frame()
-

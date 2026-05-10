@@ -24,7 +24,12 @@ extern "C" PyObject* eval_frame(PyThreadState* tstate,
       _tracing_enabled = false;
       assert(_tracer != nullptr);
 
-      auto enter_frame_result = PyObject_CallMethod(_tracer, "enter_frame", nullptr);
+      auto* code = PyUnstable_InterpreterFrame_GetCode(frame);
+      if (code == nullptr) {
+        return nullptr;
+      }
+      auto enter_frame_result = PyObject_CallMethod(_tracer, "enter_frame", "O", code);
+      Py_DECREF(code);
       if (enter_frame_result == nullptr) {
         return nullptr;
       }

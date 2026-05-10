@@ -1,0 +1,33 @@
+from dataclasses import dataclass
+
+from .instr import DecodedInstruction
+from ...ir.provenance import SourceRange
+
+
+@dataclass(frozen=True, slots=True)
+class BytecodeBlock:
+    """
+    Represents a bytecode block. This is an intermediate type before we've
+    fully built the IR ops.
+    """
+
+    start_index: int
+    end_index: int  # exclusive
+
+    instructions: tuple[DecodedInstruction, ...]
+
+    successors: tuple[int, ...] = ()
+    source_range: SourceRange | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class BytecodeFunction:
+    """
+    Represents a bytecode function. This is an intermediate type before we've
+    fully built the IR ops.
+    """
+
+    qualname: str
+    filename: str
+    firstlineno: int | None
+    blocks: list[BytecodeBlock]

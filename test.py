@@ -1,8 +1,7 @@
 import simple_trace
 import torch
 
-class Model(torch.nn.Module):
-    def forward(self, x):
-        return x + x
+def forward(x: torch.Tensor):
+    return x + x
 
-simple_trace.trace(Model(), torch.randn(1, 10))
+simple_trace.trace(forward, (torch.randn(1, 10),))
