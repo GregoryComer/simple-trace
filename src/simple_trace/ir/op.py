@@ -1,7 +1,7 @@
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import IntEnum, StrEnum
 
-from .ids import OpId, ValueId
+from .ids import ConstId, OpId, ValueId
 
 
 class OpKind(StrEnum):
@@ -53,6 +53,52 @@ class OpKind(StrEnum):
     CALL_EX = "call_ex"
     CALL_EXTERN = "call_extern"
 
+    # Misc
+    CONST = "const"
+
+
+class BinaryOpKind(IntEnum):
+    ADD = 0
+    AND = 1
+    FLOOR_DIVIDE = 2
+    LSHIFT = 3
+    MATMUL = 4
+    MULTIPLY = 5
+    REMAINDER = 6
+    OR = 7
+    POWER = 8
+    RSHIFT = 9
+    SUBTRACT = 10
+    TRUE_DIVIDE = 11
+    XOR = 12
+
+
+@dataclass(frozen=True, slots=True)
+class BinaryOpPayload:
+    op: BinaryOpKind
+
+
+class CompareOpKind(IntEnum):
+    LT = 0
+    LE = 1
+    EQ = 2
+    NE = 3
+    GT = 4
+    GE = 5
+
+
+@dataclass(frozen=True, slots=True)
+class CompareOpPayload:
+    op: CompareOpKind
+
+
+@dataclass(frozen=True, slots=True)
+class ConstPayload:
+    id: ConstId
+
+
+type Payload = BinaryOpPayload | CompareOpPayload | ConstPayload
+
 
 @dataclass(frozen=True, slots=True)
 class Op:
@@ -60,3 +106,4 @@ class Op:
     kind: OpKind
     results: tuple[ValueId, ...]
     args: tuple[ValueId, ...]
+    payload: Payload | None = None

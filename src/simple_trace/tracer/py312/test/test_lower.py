@@ -1,0 +1,536 @@
+from simple_trace.ir.block import Branch, Jump, Return
+from simple_trace.ir.ir import ConstKind, ParameterKind
+from simple_trace.ir.op import BinaryOpKind, BinaryOpPayload, ConstPayload, Op, OpId, OpKind
+from simple_trace.tracer.py312.lower import lower
+
+import dis
+from pprint import pp
+
+
+def _param_summary(func):
+    return [(param.name, param.kind) for param in func.params]
+
+
+def test_lower_branchless_add() -> None:
+    def forward(x):
+        return x + x
+
+    func = lower(forward.__code__)
+
+    assert func.qualname.endswith("forward")
+    assert _param_summary(func) == [
+        ("x", ParameterKind.POSITIONAL_OR_KEYWORD),
+    ]
+    assert len(func.blocks) == 1
+
+    block = func.blocks[0]
+    assert block.id == 0
+    assert block.params == ()
+    assert len(block.ops) == 1
+
+    op = block.ops[0]
+    assert op.kind == OpKind.BINARY_OP
+    assert op.results == (1,)
+    assert op.args == (0, 0)
+    assert op.payload == BinaryOpPayload(op=BinaryOpKind.ADD)
+
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == 1
+
+
+def test_lower_branchless_subtract() -> None:
+    def subtract(x, y):
+        return x - y
+
+    func = lower(subtract.__code__)
+
+    assert _param_summary(func) == [
+        ("x", ParameterKind.POSITIONAL_OR_KEYWORD),
+        ("y", ParameterKind.POSITIONAL_OR_KEYWORD),
+    ]
+    assert len(func.blocks) == 1
+
+    block = func.blocks[0]
+    assert len(block.ops) == 1
+    op = block.ops[0]
+
+    assert op.kind == OpKind.BINARY_OP
+    assert op.results == (2,)
+    assert op.args == (0, 1)
+    assert op.payload == BinaryOpPayload(op=BinaryOpKind.SUBTRACT)
+
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == 2
+
+
+def test_lower_function_params_cover_varargs_and_kwargs() -> None:
+    def signature(a, /, b, *args, c, **kwargs):
+        return b
+
+    func = lower(signature.__code__)
+
+    assert _param_summary(func) == [
+        ("a", ParameterKind.POSITIONAL_ONLY),
+        ("b", ParameterKind.POSITIONAL_OR_KEYWORD),
+        ("c", ParameterKind.KEYWORD_ONLY),
+        ("args", ParameterKind.VAR_POSITIONAL),
+        ("kwargs", ParameterKind.VAR_KEYWORD),
+    ]
+    assert len(func.blocks) == 1
+    assert func.blocks[0].ops == ()
+    assert isinstance(func.blocks[0].terminator, Return)
+    assert func.blocks[0].terminator.value == 1
+
+
+def test_lower_add_with_const_rhs_materializes_const_table() -> None:
+    def add_one(x):
+        return x + 1
+
+    func = lower(add_one.__code__)
+
+    assert len(func.consts) == 2
+    assert func.consts[0].kind == ConstKind.NONE
+    assert func.consts[0].value is None
+    assert func.consts[1].kind == ConstKind.INT
+    assert func.consts[1].value == 1
+
+    block = func.blocks[0]
+    assert len(block.ops) == 2
+
+    const_op, add_op = block.ops
+
+    assert const_op.kind == OpKind.CONST
+    assert const_op.results == (1,)
+    assert const_op.args == ()
+    assert const_op.payload == ConstPayload(id=1)
+
+    assert add_op.kind == OpKind.BINARY_OP
+    assert add_op.results == (2,)
+    assert add_op.args == (0, 1)
+    assert add_op.payload == BinaryOpPayload(op=BinaryOpKind.ADD)
+
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == 2
+
+
+def test_lower_constant_return_normalizes_return_const() -> None:
+    def forty_two():
+        return 42
+
+    func = lower(forty_two.__code__)
+
+    assert len(func.blocks) == 1
+    assert len(func.consts) == 2
+    assert func.consts[1].kind == ConstKind.INT
+    assert func.consts[1].value == 42
+
+    block = func.blocks[0]
+    assert len(block.ops) == 1
+    const_op = block.ops[0]
+
+    assert const_op.kind == OpKind.CONST
+    assert const_op.results == (0,)
+    assert const_op.args == ()
+    assert const_op.payload == ConstPayload(id=1)
+
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == 0
+
+
+def test_lower_alias_via_local_temp() -> None:
+    def alias(x):
+        y = x
+        return y
+
+    func = lower(alias.__code__)
+
+    assert len(func.blocks) == 1
+    block = func.blocks[0]
+    assert block.ops == ()
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == 0
+
+
+def test_lower_local_temp_chain() -> None:
+    def chain(x):
+        y = x + 1
+        return y + 2
+
+    func = lower(chain.__code__)
+
+    assert len(func.consts) == 3
+    assert [const.value for const in func.consts] == [None, 1, 2]
+
+    assert len(func.blocks) == 1
+    block = func.blocks[0]
+    assert len(block.ops) == 4
+
+    const_one, add_one, const_two, add_two = block.ops
+
+    assert const_one.kind == OpKind.CONST
+    assert const_one.results == (1,)
+    assert const_one.args == ()
+    assert const_one.payload == ConstPayload(id=1)
+
+    assert add_one.kind == OpKind.BINARY_OP
+    assert add_one.results == (2,)
+    assert add_one.args == (0, 1)
+    assert add_one.payload == BinaryOpPayload(op=BinaryOpKind.ADD)
+
+    assert const_two.kind == OpKind.CONST
+    assert const_two.results == (3,)
+    assert const_two.args == ()
+    assert const_two.payload == ConstPayload(id=2)
+
+    assert add_two.kind == OpKind.BINARY_OP
+    assert add_two.results == (4,)
+    assert add_two.args == (2, 3)
+    assert add_two.payload == BinaryOpPayload(op=BinaryOpKind.ADD)
+
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == 4
+
+
+def test_lower_branch_with_const_returns() -> None:
+    def choose_const(x):
+        if x:
+            return 1
+        return 2
+
+    func = lower(choose_const.__code__)
+
+    assert len(func.consts) == 3
+    assert [const.value for const in func.consts] == [None, 1, 2]
+    assert len(func.blocks) == 3
+
+    entry, then_block, else_block = func.blocks
+
+    assert entry.ops == (
+        Op(
+            id=OpId(0),
+            kind=OpKind.TO_BOOL,
+            results=(1,),
+            args=(0,),
+            payload=None,
+        ),
+    )
+    assert isinstance(entry.terminator, Branch)
+    assert entry.terminator.cond == 1
+
+    assert then_block.ops == (
+        Op(
+            id=OpId(1),
+            kind=OpKind.CONST,
+            results=(2,),
+            args=(),
+            payload=ConstPayload(id=1),
+        ),
+    )
+    assert isinstance(then_block.terminator, Return)
+    assert then_block.terminator.value == 2
+
+    assert else_block.ops == (
+        Op(
+            id=OpId(2),
+            kind=OpKind.CONST,
+            results=(3,),
+            args=(),
+            payload=ConstPayload(id=2),
+        ),
+    )
+    assert isinstance(else_block.terminator, Return)
+    assert else_block.terminator.value == 3
+
+
+def test_lower_simple_branch_builds_cfg() -> None:
+    def choose(x):
+        if x:
+            return x
+        return x
+    
+    func = lower(choose.__code__)
+
+    assert func.qualname.endswith("choose")
+    assert _param_summary(func) == [
+        ("x", ParameterKind.POSITIONAL_OR_KEYWORD),
+    ]
+    assert len(func.blocks) == 3
+
+    entry, then_block, else_block = func.blocks
+
+    assert entry.id == 0
+    assert entry.ops == (
+        Op(
+            id=OpId(0),
+            kind=OpKind.TO_BOOL,
+            results=(1,),
+            args=(0,),
+            payload=None,
+        ),
+    )
+    assert isinstance(entry.terminator, Branch)
+    assert entry.terminator.cond == 1
+    assert entry.terminator.true_target.block == 1
+    assert entry.terminator.true_target.args == ()
+    assert entry.terminator.false_target.block == 2
+    assert entry.terminator.false_target.args == ()
+
+    assert isinstance(then_block.terminator, Return)
+    assert then_block.terminator.value == 0
+    assert isinstance(else_block.terminator, Return)
+    assert else_block.terminator.value == 0
+
+
+def test_lower_compare_branch_builds_cfg() -> None:
+    def compare(x, y):
+        if x < y:
+            return x
+        return y
+
+    func = lower(compare.__code__)
+
+    assert _param_summary(func) == [
+        ("x", ParameterKind.POSITIONAL_OR_KEYWORD),
+        ("y", ParameterKind.POSITIONAL_OR_KEYWORD),
+    ]
+    assert len(func.blocks) == 3
+
+    entry, then_block, else_block = func.blocks
+
+    assert entry.id == 0
+    assert len(entry.ops) == 2
+    assert entry.ops[0].kind == OpKind.COMPARE_OP
+    assert entry.ops[1].kind == OpKind.TO_BOOL
+    assert isinstance(entry.terminator, Branch)
+
+    assert isinstance(then_block.terminator, Return)
+    assert then_block.terminator.value == 0
+    assert isinstance(else_block.terminator, Return)
+    assert else_block.terminator.value == 1
+
+
+def test_lower_pop_jump_if_true_builds_cfg() -> None:
+    def choose_not(x):
+        if not x:
+            return 1
+        return 2
+
+    func = lower(choose_not.__code__)
+
+    assert len(func.blocks) == 3
+
+    entry, false_block, true_block = func.blocks
+
+    assert len(entry.ops) == 1
+    assert entry.ops[0].kind == OpKind.TO_BOOL
+    assert isinstance(entry.terminator, Branch)
+    assert entry.terminator.cond == entry.ops[0].results[0]
+    assert entry.terminator.true_target.block == 2
+    assert entry.terminator.false_target.block == 1
+
+    assert len(false_block.ops) == 1
+    assert false_block.ops[0].kind == OpKind.CONST
+    assert isinstance(false_block.terminator, Return)
+
+    assert len(true_block.ops) == 1
+    assert true_block.ops[0].kind == OpKind.CONST
+    assert isinstance(true_block.terminator, Return)
+
+
+def test_lower_load_fast_check_after_partial_assignment() -> None:
+    def maybe_unbound(x):
+        if x:
+            y = 1
+        return y
+
+    assert "LOAD_FAST_CHECK" in [
+        ins.opname for ins in dis.get_instructions(maybe_unbound.__code__)
+    ]
+
+    func = lower(maybe_unbound.__code__)
+
+    assert len(func.blocks) == 3
+
+    entry, assign_then, join = func.blocks
+
+    assert isinstance(entry.terminator, Branch)
+    assert assign_then.ops[0].kind == OpKind.CONST
+    assert isinstance(assign_then.terminator, Jump)
+    assert isinstance(join.terminator, Return)
+
+
+def test_lower_while_accumulator_loop() -> None:
+    def accumulate(n):
+        i = 0
+        total = 0
+        while i < n:
+            total = total + i
+            i = i + 1
+        return total
+    
+    func = lower(accumulate.__code__)
+
+    assert _param_summary(func) == [
+        ("n", ParameterKind.POSITIONAL_OR_KEYWORD),
+    ]
+    assert len(func.blocks) >= 4
+    assert any(isinstance(block.terminator, Branch) for block in func.blocks)
+    assert any(
+        any(op.kind == OpKind.COMPARE_OP for op in block.ops)
+        for block in func.blocks
+    )
+    assert any(
+        any(op.kind == OpKind.BINARY_OP for op in block.ops)
+        for block in func.blocks
+    )
+
+
+def test_lower_inplace_add_uses_inplace_op() -> None:
+    def inplace(x):
+        x += 1
+        return x
+    
+    func = lower(inplace.__code__)
+
+    assert len(func.blocks) == 1
+    block = func.blocks[0]
+    assert len(block.ops) == 2
+
+    const_one, inplace_add = block.ops
+
+    assert const_one.kind == OpKind.CONST
+    assert const_one.payload == ConstPayload(id=1)
+
+    assert inplace_add.kind == OpKind.INPLACE_OP
+    assert inplace_add.args == (0, 1)
+    assert inplace_add.payload == BinaryOpPayload(op=BinaryOpKind.ADD)
+
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == 2
+
+
+def test_lower_branch_fallthrough_merge_uses_block_param() -> None:
+    def merge_from_fallthrough(x, y):
+        z = x
+        if y:
+            z = y
+        return z
+
+    dis.dis(merge_from_fallthrough)
+
+    func = lower(merge_from_fallthrough.__code__)
+
+    assert len(func.blocks) == 3
+
+    entry, assign_then, join = func.blocks
+
+    assert isinstance(entry.terminator, Branch)
+    assert entry.terminator.true_target.block == 1
+    assert entry.terminator.true_target.args == ()
+    assert entry.terminator.false_target.block == 2
+    assert entry.terminator.false_target.args == (0,)
+
+    assert assign_then.ops == ()
+    assert isinstance(assign_then.terminator, Jump)
+    assert assign_then.terminator.target.block == 2
+    assert assign_then.terminator.target.args == (1,)
+
+    assert len(join.params) == 1
+    assert isinstance(join.terminator, Return)
+    assert join.terminator.value == join.params[0].id
+
+
+def test_lower_branch_jump_forward_merge_uses_block_param() -> None:
+    def merge_then_reuse(x, y):
+        if x:
+            z = y
+        else:
+            z = x
+        a0 = z + 1
+        b0 = z + 2
+        return a0 + b0
+
+    func = lower(merge_then_reuse.__code__)
+
+    assert len(func.blocks) == 4
+
+    entry, then_block, else_block, join = func.blocks
+
+    assert isinstance(entry.terminator, Branch)
+    assert entry.terminator.true_target.block == 1
+    assert entry.terminator.true_target.args == ()
+    assert entry.terminator.false_target.block == 2
+    assert entry.terminator.false_target.args == ()
+
+    assert then_block.ops == ()
+    assert isinstance(then_block.terminator, Jump)
+    assert then_block.terminator.target.block == 3
+    assert then_block.terminator.target.args == (1,)
+
+    assert else_block.ops == ()
+    assert isinstance(else_block.terminator, Jump)
+    assert else_block.terminator.target.block == 3
+    assert else_block.terminator.target.args == (0,)
+
+    assert len(join.params) == 1
+    assert sum(op.kind == OpKind.CONST for op in join.ops) == 2
+    assert sum(op.kind == OpKind.BINARY_OP for op in join.ops) == 3
+    assert isinstance(join.terminator, Return)
+
+
+def test_lower_same_constant_join_uses_locally_available_values() -> None:
+    def same_const_join(x):
+        if x:
+            y = 1
+        else:
+            y = 1
+        z = y + 2
+        return z
+
+    func = lower(same_const_join.__code__)
+
+    assert len(func.blocks) == 4
+    join = func.blocks[-1]
+
+    available = {param.id for param in func.params}
+    available |= {param.id for param in join.params}
+
+    for op in join.ops:
+        assert set(op.args).issubset(available)
+        available.update(op.results)
+
+    assert isinstance(join.terminator, Return)
+    assert join.terminator.value in available
+
+
+def test_lower_while_accumulator_uses_loop_carried_block_params() -> None:
+    def accumulate(n):
+        i = 0
+        total = 0
+        while i < n:
+            total = total + i
+            i = i + 1
+        return total
+
+    dis.dis(accumulate)
+
+    func = lower(accumulate.__code__)
+
+    assert len(func.blocks) >= 4
+
+    loop_param_blocks = [block for block in func.blocks if len(block.params) >= 2]
+    assert loop_param_blocks
+    loop_header = loop_param_blocks[0]
+
+    assert any(
+        isinstance(block.terminator, Jump)
+        and block.terminator.target.block == loop_header.id
+        and len(block.terminator.target.args) == len(loop_header.params)
+        for block in func.blocks
+    )
+
+    return_blocks = [block for block in func.blocks if isinstance(block.terminator, Return)]
+    assert len(return_blocks) == 1
+    exit_block = return_blocks[0]
+    assert len(exit_block.params) == 1
+    assert exit_block.terminator.value == exit_block.params[0].id

@@ -1,6 +1,7 @@
 import types
 
-from .py312 import decode
+from .py312.lower import lower
+from simple_trace.ir.pretty_print import format_function
 
 class Tracer:
     """ Top-level tracer object - called from the eval_frame hook. """
@@ -11,8 +12,9 @@ class Tracer:
         print(f"nlocals: {code.co_nlocals}")
         print(f"stacksize: {code.co_stacksize}")
         print(f"varnames: {code.co_varnames}")
-        instrs = decode.decode(code)
-        print(instrs)
+
+        lowered = lower(code)
+        print(format_function(lowered))
 
     def exit_frame(self):
         print("Exiting frame.")

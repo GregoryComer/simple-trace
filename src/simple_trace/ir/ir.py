@@ -1,8 +1,10 @@
 from dataclasses import dataclass
 from enum import IntFlag, StrEnum
+import types
+from typing import Any
 
 from .block import Block
-from .ids import BlockId, FuncId, ValueId
+from .ids import BlockId, ConstId, FuncId, ValueId
 from .provenance import SourceRange
 from .types import IRType
 
@@ -14,12 +16,12 @@ class ParameterKind(StrEnum):
     VAR_KEYWORD = "var_keyword"
 
 class FunctionFlags(IntFlag):
-      NONE = 0
-      LAMBDA = 1 << 0
-      NESTED = 1 << 1
-      GENERATOR = 1 << 2
-      COROUTINE = 1 << 3
-      COMPREHENSION = 1 << 4
+    NONE = 0
+    LAMBDA = 1 << 0
+    NESTED = 1 << 1
+    GENERATOR = 1 << 2
+    COROUTINE = 1 << 3
+    COMPREHENSION = 1 << 4
 
 @dataclass(frozen=True, slots=True)
 class FunctionParam:
@@ -27,6 +29,57 @@ class FunctionParam:
     name: str
     kind: ParameterKind
     type: IRType = IRType.UNKNOWN
+
+class ConstKind(StrEnum):
+    NONE = "none"
+    BOOL = "bool"
+    INT = "int"
+    FLOAT = "float"
+    COMPLEX = "complex"
+    STR = "str"
+    BYTES = "bytes"
+    ELLIPSIS = "ellipsis"
+
+    TUPLE = "tuple"
+    FROZENSET = "frozenset"
+
+    CODE = "code"
+
+    @staticmethod
+    def from_object(obj: Any) -> "ConstKind":
+        """ Returns the type of a live const object. """
+
+        if obj is None:
+            return ConstKind.NONE
+        if isinstance(obj, bool):
+            return ConstKind.BOOL
+        if isinstance(obj, int):
+            return ConstKind.INT
+        if isinstance(obj, float):
+            return ConstKind.FLOAT
+        if isinstance(obj, complex):
+            return ConstKind.COMPLEX
+        if isinstance(obj, str):
+            return ConstKind.STR
+        if isinstance(obj, bytes):
+            return ConstKind.BYTES
+        if obj is Ellipsis:
+            return ConstKind.ELLIPSIS
+        if isinstance(obj, tuple):
+            return ConstKind.TUPLE
+        if isinstance(obj, frozenset):
+            return ConstKind.FROZENSET
+        if isinstance(obj, types.CodeType):
+            return ConstKind.CODE
+        raise TypeError(f"Unsupported constant kind for {type(obj).__name__}.")
+
+
+@dataclass(frozen=True, slots=True)
+class Constant:
+    id: ConstId
+    kind: ConstKind
+    value: Any
+
 
 @dataclass(frozen=True, slots=True)
 class TracedFunction:
@@ -42,6 +95,8 @@ class TracedFunction:
     cellvars: tuple[str, ...] = ()
     flags: FunctionFlags = FunctionFlags.NONE
     source_range: SourceRange | None = None
+    consts: tuple[Constant, ...] = ()
+
 
 @dataclass(frozen=True, slots=True)
 class TracedProgram:

@@ -15,6 +15,14 @@ _RAISE_OPS = {
 }
 
 @dataclass(frozen=True, slots=True)
+class InstructEffects:
+    # Change in stack size
+    stack_delta: int
+
+    # Index of write to local, if any
+    local_write: int | None
+
+@dataclass(frozen=True, slots=True)
 class DecodedInstruction:
     offset: int
     opname: str
@@ -50,7 +58,7 @@ class DecodedInstruction:
         )
     
     def jump_target(self) -> int | None:
-        """Returns the target bytecode offset of the jump, if any."""
+        """ Returns the target bytecode offset of the jump, if any. """
         if not self.is_jump():
             return None
 

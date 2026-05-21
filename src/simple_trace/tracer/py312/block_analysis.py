@@ -1,0 +1,244 @@
+import copy
+from enum import IntEnum
+import types
+from dataclasses import dataclass
+
+from simple_trace.ir.block import BlockParam
+from simple_trace.ir.ids import BlockId
+from simple_trace.ir.ir import FunctionParam
+from simple_trace.tracer.py312.bytecode_types import BytecodeBlock, BytecodeFunction
+from simple_trace.tracer.py312.liveness import find_live_in_locals
+
+"""
+This file contains analysis logic used for early bytecode block lowering -
+mainly around stack and local state.
+"""
+
+
+# ------ Provenance Tokens -------
+# Represent where a value came from - used to determine when to promote to 
+# block params.
+
+@dataclass(frozen=True, slots=True)
+class ConstToken:
+    """ Represents a value from the constants table. """
+    index: int # Index into consts table
+
+@dataclass(frozen=True, slots=True)
+class LocalToken:
+    """ Represents a local variable. """
+    instr_offset: int # Instruction bytecode offset, used a key
+    output_index: int = 0 # Disambiguate results from multi-output instrs
+
+@dataclass(frozen=True, slots=True)
+class ParamToken:
+    """ Represents a function parameter. """
+    index: int # Index into params array
+
+# Represents where a value came from.
+ProvenanceToken = ConstToken | LocalToken | ParamToken
+
+
+@dataclass(frozen=True, slots=True)
+class KnownValue:
+    """ Represents a value that takes the same value on all paths. """
+    token: ProvenanceToken
+
+@dataclass(frozen=True, slots=True)
+class MergedValue:
+    """ 
+    Represents a value slot that takes different values on different paths. 
+    It will become a block param.
+    """
+    pass
+
+@dataclass(frozen=True, slots=True)
+class UnboundValue:
+    """ Represent a value slot that has not been assigned. """
+    pass
+
+ValueProvenance = KnownValue | MergedValue | UnboundValue
+
+def merge_provenance(a: ValueProvenance, b: ValueProvenance) -> ValueProvenance:
+    """ 
+    Given provenances for a value on two incoming paths, merge into a
+    single provenance descriptor.
+    """
+    match (a, b):
+        case (UnboundValue(), UnboundValue()):
+            return UnboundValue()
+        case (KnownValue(tok_a), KnownValue(tok_b)) if tok_a == tok_b:
+            return KnownValue(tok_a)
+        case _:
+            return MergedValue()
+        
+
+class SlotKind(IntEnum):
+    """ Represents the type of a value slot. """
+    LOCAL = 0
+    STACK = 1
+
+@dataclass(frozen=True, slots=True)
+class EntrySlot:
+    """ Represents a unique slot target (kind + index). """
+    kind: SlotKind
+    index: int
+
+@dataclass(slots=True)
+class EntryState:
+    """ Represents stack and local state and provenance upon entry to a frame. """
+    locals: list[ValueProvenance]
+    param_bindings: list[EntrySlot]
+    stack: list[ValueProvenance]
+
+    @staticmethod
+    def merge(a: "EntryState", b: "EntryState") -> "EntryState":
+        """ Merge entry state from two different callers. """
+
+        if len(a.stack) != len(b.stack):
+            raise RuntimeError("Stack depth mismatch.")
+        
+        # Merge provenances for locals and stack slots.
+        merged_locals = list(map(
+            lambda a: merge_provenance(*a),
+            zip(a.locals, b.locals)
+        ))
+        merged_stack = list(map(
+            lambda a: merge_provenance(*a),
+            zip(a.stack, b.stack)
+        ))
+
+        return EntryState(
+            locals=merged_locals,
+            param_bindings=[], # These are populated after merge.
+            stack=merged_stack,
+        )
+
+def find_entry_states(
+    code: types.CodeType,
+    bytecode: BytecodeFunction,
+    params: list[FunctionParam]
+) -> list[EntryState]:
+    """ Determine which locals are bound and the stack depth in each block. """
+
+    # Only parameters are bound on entry.
+    initial_locals = [KnownValue(ParamToken(i)) if i < len(params) else UnboundValue() for i in range(code.co_nlocals)]
+    initial_state = EntryState(
+        locals=initial_locals,
+        param_bindings=[],
+        stack=[],
+    )
+
+    entry_states: dict[BlockId, EntryState] = { 0: initial_state }
+    worklist: list[BlockId] = [0]
+
+    # Build and merge entry states.
+    while worklist:
+        block_id = worklist.pop()
+        block = bytecode.blocks[block_id]
+        in_state = entry_states[block_id]
+        out_states = _build_exit_state(block, in_state)
+
+        for i, successor_id in enumerate(block.successors):
+            prev_entry_state = entry_states.get(successor_id, None)
+
+            if successor_id in entry_states:
+                entry_states[successor_id] = EntryState.merge(entry_states[successor_id], out_states[i])
+            else:
+                entry_states[successor_id] = copy.copy(out_states[i])
+
+            # Only re-queue if state changed, since CFGs have cycles.
+            if entry_states[successor_id] != prev_entry_state:
+                worklist.append(successor_id)
+    
+    # Analyze liveness for fast locals
+    live_locals: dict[BlockId, set[int]] = find_live_in_locals(bytecode)
+    
+    # Add block params for merged slots.
+    for id, state in entry_states.items():
+        _build_block_param_bindings(state, live_locals[id])
+    
+    return [entry_states[i] for i in range(len(entry_states))]
+
+def _build_block_param_bindings(state: EntryState, live_locals: set[int]):
+    """
+    Add block params in-place to an entry state object.
+    """
+
+    # Find merged slots - create a block param binding for each
+    for i, val in enumerate(state.locals):
+        match val:
+            case MergedValue():
+                if i in live_locals:
+                    state.param_bindings.append(EntrySlot(
+                        kind = SlotKind.LOCAL,
+                        index = i
+                    ))
+    
+    for i, val in enumerate(state.stack):
+        match val:
+            case MergedValue():
+                state.param_bindings.append(EntrySlot(
+                    kind = SlotKind.STACK,
+                    index = i
+                ))
+    
+def _build_exit_state(
+    block: BytecodeBlock,
+    state: EntryState,
+) -> list[EntryState]:
+    """
+    Determine the local and stack state at frame exit, given the state
+    on entry. For blocks with multiple successors, exit state is given
+    per-successor.
+    """
+
+    locals = list(state.locals)
+    stack = list(state.stack)
+
+    # Simulate the block execution
+    for ins in block.instructions:
+        match ins.opname:
+            case "RESUME":
+                pass
+
+            case "LOAD_CONST":
+                stack.append(KnownValue(ConstToken(ins.arg)))
+        
+            case "LOAD_FAST" | "LOAD_FAST_CHECK":
+                stack.append(locals[ins.arg])
+
+            case "STORE_FAST":
+                locals[ins.arg] = stack.pop()
+
+            case "DELETE_FAST":
+                locals[ins.arg] = UnboundValue()
+
+            case "BINARY_OP" | "COMPARE_OP":
+                stack.pop()
+                stack.pop()
+                stack.append(KnownValue(LocalToken(ins.offset)))
+
+            case "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE":
+                stack.pop()
+
+            case "JUMP_BACKWARD" | "JUMP_FORWARD":
+                pass
+
+            case "RETURN_VALUE":
+                stack.pop()
+
+            case "RETURN_CONST":
+                pass
+
+            case _:
+                raise NotImplementedError(
+                    f"Missing exit state handling for {ins.opname}."
+                )
+    
+    exit_state = EntryState(
+        locals=locals,
+        param_bindings=copy.copy(state.param_bindings),
+        stack=stack,
+    )
+    return [exit_state] * len(block.successors) # TODO Handle divergent state

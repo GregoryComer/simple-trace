@@ -85,6 +85,7 @@ def _build_raw_blocks(
         block_instrs = tuple(instrs[start_idx:end_idx])
 
         blocks.append(BytecodeBlock(
+            block_index=i,
             start_index=start_idx,
             end_index=end_idx,
             instructions=block_instrs,
@@ -94,6 +95,7 @@ def _build_raw_blocks(
 
     return [
         BytecodeBlock(
+            block_index=i,
             start_index=block.start_index,
             end_index=block.end_index,
             instructions=block.instructions,

@@ -11,6 +11,7 @@ class BytecodeBlock:
     fully built the IR ops.
     """
 
+    block_index: int
     start_index: int
     end_index: int  # exclusive
 
