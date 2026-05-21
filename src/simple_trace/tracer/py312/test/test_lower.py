@@ -359,6 +359,121 @@ def test_lower_load_fast_check_after_partial_assignment() -> None:
     assert isinstance(join.terminator, Return)
 
 
+def test_lower_none_guard_builds_cfg() -> None:
+    def maybe_default(x):
+        if x is None:
+            return 0
+        return x
+
+    func = lower(maybe_default.__code__)
+
+    assert len(func.blocks) == 3
+
+    entry, none_block, value_block = func.blocks
+
+    assert isinstance(entry.terminator, Branch)
+    assert len(none_block.ops) == 1
+    assert none_block.ops[0].kind == OpKind.CONST
+    assert isinstance(none_block.terminator, Return)
+    assert value_block.ops == ()
+    assert isinstance(value_block.terminator, Return)
+
+
+def test_lower_not_none_guard_builds_cfg() -> None:
+    def maybe_value(x):
+        if x is not None:
+            return x
+        return 0
+
+    assert "POP_JUMP_IF_NONE" in [
+        ins.opname for ins in dis.get_instructions(maybe_value.__code__)
+    ]
+
+    func = lower(maybe_value.__code__)
+
+    assert len(func.blocks) == 3
+
+    entry, value_block, none_block = func.blocks
+
+    assert isinstance(entry.terminator, Branch)
+    assert value_block.ops == ()
+    assert isinstance(value_block.terminator, Return)
+    assert len(none_block.ops) == 1
+    assert none_block.ops[0].kind == OpKind.CONST
+    assert isinstance(none_block.terminator, Return)
+
+
+def test_lower_builtin_call_returns_result() -> None:
+    def call_helper(x):
+        return abs(x)
+
+    func = lower(call_helper.__code__)
+
+    assert len(func.blocks) == 1
+    block = func.blocks[0]
+
+    call_ops = [
+        op for op in block.ops
+        if op.kind in (OpKind.CALL, OpKind.CALL_EXTERN)
+    ]
+    assert len(call_ops) == 1
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == call_ops[0].results[0]
+
+
+def test_lower_subscript_read() -> None:
+    def subscript(xs, i):
+        return xs[i]
+
+    func = lower(subscript.__code__)
+
+    assert len(func.blocks) == 1
+    block = func.blocks[0]
+
+    assert len(block.ops) == 1
+    assert block.ops[0].kind == OpKind.GET_ITEM
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == block.ops[0].results[0]
+
+
+def test_lower_for_iter_accumulator_loop() -> None:
+    def sum_items(xs):
+        total = 0
+        for x in xs:
+            total = total + x
+        return total
+
+    func = lower(sum_items.__code__)
+
+    assert len(func.blocks) >= 4
+    assert any(
+        any(op.kind == OpKind.GET_ITER for op in block.ops)
+        for block in func.blocks
+    )
+    assert any(
+        any(op.kind == OpKind.BINARY_OP for op in block.ops)
+        for block in func.blocks
+    )
+    assert any(isinstance(block.terminator, Branch) for block in func.blocks)
+    assert any(isinstance(block.terminator, Jump) for block in func.blocks)
+
+
+def test_lower_unpack_sequence_to_multiple_values() -> None:
+    def unpack_pair(pair):
+        a, b = pair
+        return a
+
+    func = lower(unpack_pair.__code__)
+
+    assert len(func.blocks) == 1
+    block = func.blocks[0]
+
+    assert len(block.ops) == 1
+    assert block.ops[0].kind == OpKind.UNPACK_SEQUENCE
+    assert len(block.ops[0].results) == 2
+    assert isinstance(block.terminator, Return)
+
+
 def test_lower_while_accumulator_loop() -> None:
     def accumulate(n):
         i = 0

@@ -219,7 +219,10 @@ def _build_exit_state(
                 stack.pop()
                 stack.append(KnownValue(LocalToken(ins.offset)))
 
-            case "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE":
+            case (
+                "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE" | 
+                "POP_JUMP_IF_NONE" | "POP_JUMP_IF_NOT_NONE"
+            ):
                 stack.pop()
 
             case "JUMP_BACKWARD" | "JUMP_FORWARD":

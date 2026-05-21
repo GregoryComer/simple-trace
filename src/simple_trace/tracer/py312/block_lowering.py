@@ -140,7 +140,10 @@ def lower_block(
             case "JUMP_BACKWARD" | "JUMP_FORWARD":
                 terminator = Jump(build_block_target(bytecode.successors[0]))
             
-            case "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE":
+            case (
+                "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE" | 
+                "POP_JUMP_IF_NONE" | "POP_JUMP_IF_NOT_NONE"
+            ):
                 val = state.stack.pop()
                 val_as_bool = val_alloc.take_value_id()
 
@@ -154,7 +157,7 @@ def lower_block(
                 true_target = build_block_target(bytecode.successors[1])
                 false_target = build_block_target(bytecode.successors[0])
 
-                if ins.opname == "POP_JUMP_IF_TRUE":
+                if ins.opname in ("POP_JUMP_IF_TRUE", "POP_JUMP_IF_NOT_NONE"):
                     true_target, false_target = false_target, true_target
 
                 terminator = Branch(
