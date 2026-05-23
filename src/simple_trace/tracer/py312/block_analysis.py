@@ -25,10 +25,19 @@ class ConstToken:
     index: int # Index into consts table
 
 @dataclass(frozen=True, slots=True)
+class GlobalToken:
+    """ Represents a global or builtin value. """
+    index: int # Index into co_names table
+
+@dataclass(frozen=True, slots=True)
 class LocalToken:
     """ Represents a local variable. """
     instr_offset: int # Instruction bytecode offset, used a key
     output_index: int = 0 # Disambiguate results from multi-output instrs
+
+@dataclass(frozen=True, slots=True)
+class NullToken:
+    """ Represents a CPython null sentinel value. """
 
 @dataclass(frozen=True, slots=True)
 class ParamToken:
@@ -36,7 +45,7 @@ class ParamToken:
     index: int # Index into params array
 
 # Represents where a value came from.
-ProvenanceToken = ConstToken | LocalToken | ParamToken
+ProvenanceToken = ConstToken | GlobalToken | LocalToken | NullToken | ParamToken
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,10 +74,14 @@ def merge_provenance(a: ValueProvenance, b: ValueProvenance) -> ValueProvenance:
     single provenance descriptor.
     """
     match (a, b):
+        case (NullToken(), NullToken()):
+            return NullToken()
         case (UnboundValue(), UnboundValue()):
             return UnboundValue()
         case (KnownValue(tok_a), KnownValue(tok_b)) if tok_a == tok_b:
             return KnownValue(tok_a)
+        case (NullToken(), _) | (_, NullToken()):
+            raise NotImplementedError("Can't merge null sentinels.")
         case _:
             return MergedValue()
         
@@ -199,7 +212,25 @@ def _build_exit_state(
     # Simulate the block execution
     for ins in block.instructions:
         match ins.opname:
-            case "RESUME":
+            case "BINARY_OP" | "COMPARE_OP":
+                stack.pop()
+                stack.pop()
+                stack.append(KnownValue(LocalToken(ins.offset)))
+            
+            case "CALL":
+                argc = ins.arg
+                for _ in range(argc):
+                    stack.pop()
+                stack.pop() # callable
+                self = stack.pop() # self or null
+                if self != KnownValue(NullToken()):
+                    raise NotImplementedError("TODO")
+                stack.append(KnownValue(LocalToken(ins.offset)))
+
+            case "DELETE_FAST":
+                locals[ins.arg] = UnboundValue()
+
+            case "JUMP_BACKWARD" | "JUMP_FORWARD":
                 pass
 
             case "LOAD_CONST":
@@ -207,17 +238,11 @@ def _build_exit_state(
         
             case "LOAD_FAST" | "LOAD_FAST_CHECK":
                 stack.append(locals[ins.arg])
-
-            case "STORE_FAST":
-                locals[ins.arg] = stack.pop()
-
-            case "DELETE_FAST":
-                locals[ins.arg] = UnboundValue()
-
-            case "BINARY_OP" | "COMPARE_OP":
-                stack.pop()
-                stack.pop()
-                stack.append(KnownValue(LocalToken(ins.offset)))
+            
+            case "LOAD_GLOBAL":
+                if ins.arg & 1:
+                    stack.append(KnownValue(NullToken()))
+                stack.append(KnownValue(GlobalToken(ins.arg >> 1)))
 
             case (
                 "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE" | 
@@ -225,7 +250,7 @@ def _build_exit_state(
             ):
                 stack.pop()
 
-            case "JUMP_BACKWARD" | "JUMP_FORWARD":
+            case "RESUME":
                 pass
 
             case "RETURN_VALUE":
@@ -233,6 +258,9 @@ def _build_exit_state(
 
             case "RETURN_CONST":
                 pass
+
+            case "STORE_FAST":
+                locals[ins.arg] = stack.pop()
 
             case _:
                 raise NotImplementedError(

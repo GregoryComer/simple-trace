@@ -3,21 +3,31 @@ import copy
 
 from simple_trace.ir.block import Block, BlockParam, BlockTarget, Branch, Jump, Return, Terminator
 from simple_trace.ir.ir import Constant
-from simple_trace.ir.op import BinaryOpPayload, CompareOpPayload, ConstPayload, Op, OpKind
-from simple_trace.tracer.py312.block_analysis import ConstToken, EntrySlot, EntryState, KnownValue, MergedValue, SlotKind, UnboundValue
+from simple_trace.ir.op import BinaryOpPayload, CompareOpPayload, ConstPayload, GlobalPayload, Op, OpKind
+from simple_trace.tracer.py312.block_analysis import ConstToken, EntrySlot, EntryState, GlobalToken, KnownValue, MergedValue, SlotKind, UnboundValue
 from simple_trace.tracer.py312.bytecode_types import BytecodeBlock
 from simple_trace.tracer.py312.encoding import decode_binary_op_arg, decode_compare_op_arg
 from simple_trace.tracer.py312.lower import ValueAllocator
-from ...ir.ids import BlockId, ValueId
+from ...ir.ids import BlockId, ConstId, GlobalId, ValueId
 
 """
 This file contains logic used to lower bytecode blocks to our IR.
 """
 
+@dataclass(frozen=True, slots=True)
+class NullValue:
+    """ 
+    Represents a CPython null sentinel value. This is distinct from Python None
+    and is mainly used for call handling.
+    """
+    pass
+
+SlotBinding = ConstId | GlobalId | NullValue | ValueId | None
+
 @dataclass(slots=True)
 class FrameState:
-    locals: list[ValueId | None]
-    stack: list[ValueId]
+    locals: list[SlotBinding]
+    stack: list[SlotBinding]
 
     @staticmethod
     def bind_block_params(
@@ -55,6 +65,7 @@ def lower_block(
         frame_state: FrameState,
         entry_state: EntryState,
         entry_states: dict[BlockId, EntryState],
+        global_map: dict[int, GlobalId], # co_names indices to GlobalId
         val_alloc: ValueAllocator,
     ) -> tuple[Block, FrameState]:
 
@@ -77,7 +88,7 @@ def lower_block(
                 raise RuntimeError("Unknown SlotKind.")
     
     # Allocate value IDs for known constants.
-    out_ops += _materialize_consts(entry_state, state, val_alloc)
+    out_ops += _materialize_consts_and_globals(entry_state, state, val_alloc)
 
     # Helper method to build BlockTargets - resolving args from current state.
     def build_block_target(block_id: BlockId) -> BlockTarget:
@@ -102,6 +113,25 @@ def lower_block(
                     results = (res,),
                     args = (lhs, rhs),
                     payload = BinaryOpPayload(op_kind)
+                ))
+                state.stack.append(res)
+            
+            case "CALL":
+                res = val_alloc.take_value_id()
+
+                argc = ins.arg
+                args = tuple(reversed([state.stack.pop() for _ in range(argc)]))
+                callable = state.stack.pop()
+                self = state.stack.pop()
+
+                if self != NullValue():
+                    raise NotImplementedError() # TODO
+
+                out_ops.append(Op(
+                    id = val_alloc.take_op_id(),
+                    kind = OpKind.CALL,
+                    results = (res,),
+                    args = (callable, *args),
                 ))
                 state.stack.append(res)
 
@@ -139,6 +169,22 @@ def lower_block(
 
             case "JUMP_BACKWARD" | "JUMP_FORWARD":
                 terminator = Jump(build_block_target(bytecode.successors[0]))
+            
+            case "LOAD_GLOBAL":
+                if ins.arg & 1:
+                    state.stack.append(NullValue())
+                
+                global_id = global_map[ins.arg >> 1]
+
+                res = val_alloc.take_value_id()
+                out_ops.append(Op(
+                    id = val_alloc.take_op_id(),
+                    kind = OpKind.GLOBAL,
+                    results = (res,),
+                    args = (),
+                    payload = GlobalPayload(global_id)
+                ))
+                state.stack.append(res)
             
             case (
                 "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE" | 
@@ -227,14 +273,17 @@ def _build_block_args(
         resolve_binding(slot) for slot in target_entry_state.param_bindings
     )
 
-def _materialize_consts(
+def _materialize_consts_and_globals(
     entry_state: EntryState,
     frame_state: FrameState,
     alloc: ValueAllocator,
 ) -> list[Op]:
+    """ 
+    Emit ops to materialize constants and global refs. Return the list of ops.
+    """
     ops: list[Op] = []
 
-    def emit_const(const_id: int) -> ValueId:
+    def emit_const(const_id: ConstId) -> ValueId:
         val_id = alloc.take_value_id()
         ops.append(Op(
             id=alloc.take_op_id(),
@@ -244,15 +293,30 @@ def _materialize_consts(
             payload=ConstPayload(const_id)
         ))
         return val_id
+
+    def emit_global(global_id: GlobalId) -> ValueId:
+        val_id = alloc.take_value_id()
+        ops.append(Op(
+            id=alloc.take_op_id(),
+            kind=OpKind.GLOBAL,
+            args=(),
+            results=(val_id,),
+            payload=GlobalPayload(global_id)
+        ))
+        return val_id
     
     for i, val in enumerate(entry_state.locals):
         match val:
             case KnownValue(ConstToken(const_id)):
                 frame_state.locals[i] = emit_const(const_id)
+            case KnownValue(GlobalToken(global_id)):
+                frame_state.locals[i] = emit_global(global_id)
         
     for i, val in enumerate(entry_state.stack):
         match val:
             case KnownValue(ConstToken(const_id)):
                 frame_state.stack[i] = emit_const(const_id)
+            case KnownValue(GlobalToken(global_id)):
+                frame_state.stack[i] = emit_global(global_id)
     
     return ops

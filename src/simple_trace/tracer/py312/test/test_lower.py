@@ -1,5 +1,6 @@
+from simple_trace.interpreter import Interpreter
 from simple_trace.ir.block import Branch, Jump, Return
-from simple_trace.ir.ir import ConstKind, ParameterKind
+from simple_trace.ir.ir import ConstKind, ParameterKind, TracedProgram
 from simple_trace.ir.op import BinaryOpKind, BinaryOpPayload, ConstPayload, Op, OpId, OpKind
 from simple_trace.tracer.py312.lower import lower
 
@@ -11,11 +12,26 @@ def _param_summary(func):
     return [(param.name, param.kind) for param in func.params]
 
 
+def _builtins_dict(fn):
+    raw = fn.__globals__.get("__builtins__", __builtins__)
+    if isinstance(raw, dict):
+        return raw
+    return vars(raw)
+
+
+def _lower(fn):
+    return lower(
+        fn.__code__,
+        live_globals=fn.__globals__,
+        live_builtins=_builtins_dict(fn),
+    )
+
+
 def test_lower_branchless_add() -> None:
     def forward(x):
         return x + x
 
-    func = lower(forward.__code__)
+    func = _lower(forward)
 
     assert func.qualname.endswith("forward")
     assert _param_summary(func) == [
@@ -42,7 +58,7 @@ def test_lower_branchless_subtract() -> None:
     def subtract(x, y):
         return x - y
 
-    func = lower(subtract.__code__)
+    func = _lower(subtract)
 
     assert _param_summary(func) == [
         ("x", ParameterKind.POSITIONAL_OR_KEYWORD),
@@ -67,7 +83,7 @@ def test_lower_function_params_cover_varargs_and_kwargs() -> None:
     def signature(a, /, b, *args, c, **kwargs):
         return b
 
-    func = lower(signature.__code__)
+    func = _lower(signature)
 
     assert _param_summary(func) == [
         ("a", ParameterKind.POSITIONAL_ONLY),
@@ -86,7 +102,7 @@ def test_lower_add_with_const_rhs_materializes_const_table() -> None:
     def add_one(x):
         return x + 1
 
-    func = lower(add_one.__code__)
+    func = _lower(add_one)
 
     assert len(func.consts) == 2
     assert func.consts[0].kind == ConstKind.NONE
@@ -117,7 +133,7 @@ def test_lower_constant_return_normalizes_return_const() -> None:
     def forty_two():
         return 42
 
-    func = lower(forty_two.__code__)
+    func = _lower(forty_two)
 
     assert len(func.blocks) == 1
     assert len(func.consts) == 2
@@ -142,7 +158,7 @@ def test_lower_alias_via_local_temp() -> None:
         y = x
         return y
 
-    func = lower(alias.__code__)
+    func = _lower(alias)
 
     assert len(func.blocks) == 1
     block = func.blocks[0]
@@ -156,7 +172,7 @@ def test_lower_local_temp_chain() -> None:
         y = x + 1
         return y + 2
 
-    func = lower(chain.__code__)
+    func = _lower(chain)
 
     assert len(func.consts) == 3
     assert [const.value for const in func.consts] == [None, 1, 2]
@@ -197,7 +213,7 @@ def test_lower_branch_with_const_returns() -> None:
             return 1
         return 2
 
-    func = lower(choose_const.__code__)
+    func = _lower(choose_const)
 
     assert len(func.consts) == 3
     assert [const.value for const in func.consts] == [None, 1, 2]
@@ -248,7 +264,7 @@ def test_lower_simple_branch_builds_cfg() -> None:
             return x
         return x
     
-    func = lower(choose.__code__)
+    func = _lower(choose)
 
     assert func.qualname.endswith("choose")
     assert _param_summary(func) == [
@@ -287,7 +303,7 @@ def test_lower_compare_branch_builds_cfg() -> None:
             return x
         return y
 
-    func = lower(compare.__code__)
+    func = _lower(compare)
 
     assert _param_summary(func) == [
         ("x", ParameterKind.POSITIONAL_OR_KEYWORD),
@@ -315,7 +331,7 @@ def test_lower_pop_jump_if_true_builds_cfg() -> None:
             return 1
         return 2
 
-    func = lower(choose_not.__code__)
+    func = _lower(choose_not)
 
     assert len(func.blocks) == 3
 
@@ -347,7 +363,7 @@ def test_lower_load_fast_check_after_partial_assignment() -> None:
         ins.opname for ins in dis.get_instructions(maybe_unbound.__code__)
     ]
 
-    func = lower(maybe_unbound.__code__)
+    func = _lower(maybe_unbound)
 
     assert len(func.blocks) == 3
 
@@ -365,7 +381,7 @@ def test_lower_none_guard_builds_cfg() -> None:
             return 0
         return x
 
-    func = lower(maybe_default.__code__)
+    func = _lower(maybe_default)
 
     assert len(func.blocks) == 3
 
@@ -389,7 +405,7 @@ def test_lower_not_none_guard_builds_cfg() -> None:
         ins.opname for ins in dis.get_instructions(maybe_value.__code__)
     ]
 
-    func = lower(maybe_value.__code__)
+    func = _lower(maybe_value)
 
     assert len(func.blocks) == 3
 
@@ -407,7 +423,7 @@ def test_lower_builtin_call_returns_result() -> None:
     def call_helper(x):
         return abs(x)
 
-    func = lower(call_helper.__code__)
+    func = _lower(call_helper)
 
     assert len(func.blocks) == 1
     block = func.blocks[0]
@@ -421,11 +437,46 @@ def test_lower_builtin_call_returns_result() -> None:
     assert block.terminator.value == call_ops[0].results[0]
 
 
+def test_lower_and_interpret_builtin_call_returns_result() -> None:
+    def call_helper(x):
+        return abs(x)
+
+    func = _lower(call_helper)
+    program = TracedProgram(
+        entry_function=func.id,
+        functions=(func,),
+    )
+    interp = Interpreter(program)
+
+    assert interp.run_entry((-3,)) == 3
+
+
+def test_lower_read_global_returns_global_value() -> None:
+    global G_READ_GLOBAL_TEST
+    G_READ_GLOBAL_TEST = 3
+
+    def read_global():
+        return G_READ_GLOBAL_TEST
+
+    func = _lower(read_global)
+
+    assert len(func.blocks) == 1
+    block = func.blocks[0]
+
+    global_ops = [
+        op for op in block.ops
+        if op.kind == OpKind.GLOBAL
+    ]
+    assert len(global_ops) == 1
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == global_ops[0].results[0]
+
+
 def test_lower_subscript_read() -> None:
     def subscript(xs, i):
         return xs[i]
 
-    func = lower(subscript.__code__)
+    func = _lower(subscript)
 
     assert len(func.blocks) == 1
     block = func.blocks[0]
@@ -443,7 +494,7 @@ def test_lower_for_iter_accumulator_loop() -> None:
             total = total + x
         return total
 
-    func = lower(sum_items.__code__)
+    func = _lower(sum_items)
 
     assert len(func.blocks) >= 4
     assert any(
@@ -463,7 +514,7 @@ def test_lower_unpack_sequence_to_multiple_values() -> None:
         a, b = pair
         return a
 
-    func = lower(unpack_pair.__code__)
+    func = _lower(unpack_pair)
 
     assert len(func.blocks) == 1
     block = func.blocks[0]
@@ -483,7 +534,7 @@ def test_lower_while_accumulator_loop() -> None:
             i = i + 1
         return total
     
-    func = lower(accumulate.__code__)
+    func = _lower(accumulate)
 
     assert _param_summary(func) == [
         ("n", ParameterKind.POSITIONAL_OR_KEYWORD),
@@ -505,7 +556,7 @@ def test_lower_inplace_add_uses_inplace_op() -> None:
         x += 1
         return x
     
-    func = lower(inplace.__code__)
+    func = _lower(inplace)
 
     assert len(func.blocks) == 1
     block = func.blocks[0]
@@ -533,7 +584,7 @@ def test_lower_branch_fallthrough_merge_uses_block_param() -> None:
 
     dis.dis(merge_from_fallthrough)
 
-    func = lower(merge_from_fallthrough.__code__)
+    func = _lower(merge_from_fallthrough)
 
     assert len(func.blocks) == 3
 
@@ -565,7 +616,7 @@ def test_lower_branch_jump_forward_merge_uses_block_param() -> None:
         b0 = z + 2
         return a0 + b0
 
-    func = lower(merge_then_reuse.__code__)
+    func = _lower(merge_then_reuse)
 
     assert len(func.blocks) == 4
 
@@ -602,7 +653,7 @@ def test_lower_same_constant_join_uses_locally_available_values() -> None:
         z = y + 2
         return z
 
-    func = lower(same_const_join.__code__)
+    func = _lower(same_const_join)
 
     assert len(func.blocks) == 4
     join = func.blocks[-1]
@@ -629,7 +680,7 @@ def test_lower_while_accumulator_uses_loop_carried_block_params() -> None:
 
     dis.dis(accumulate)
 
-    func = lower(accumulate.__code__)
+    func = _lower(accumulate)
 
     assert len(func.blocks) >= 4
 

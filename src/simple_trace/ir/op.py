@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 
-from .ids import ConstId, OpId, ValueId
+from .ids import ConstId, GlobalId, OpId, ValueId
 
 
 class OpKind(StrEnum):
@@ -55,6 +55,7 @@ class OpKind(StrEnum):
 
     # Misc
     CONST = "const"
+    GLOBAL = "global"
 
 
 class BinaryOpKind(IntEnum):
@@ -97,7 +98,12 @@ class ConstPayload:
     id: ConstId
 
 
-type Payload = BinaryOpPayload | CompareOpPayload | ConstPayload
+@dataclass(frozen=True, slots=True)
+class GlobalPayload:
+    id: GlobalId
+
+
+type Payload = BinaryOpPayload | CompareOpPayload | ConstPayload | GlobalPayload
 
 
 @dataclass(frozen=True, slots=True)

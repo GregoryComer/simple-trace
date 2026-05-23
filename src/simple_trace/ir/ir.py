@@ -4,7 +4,7 @@ import types
 from typing import Any
 
 from .block import Block
-from .ids import BlockId, ConstId, FuncId, ValueId
+from .ids import BlockId, ConstId, FuncId, GlobalId, ValueId
 from .provenance import SourceRange
 from .types import IRType
 
@@ -81,6 +81,18 @@ class Constant:
     value: Any
 
 
+class GlobalSource(StrEnum):
+    GLOBAL = "global"
+    BUILTIN = "builtin"
+
+
+@dataclass(frozen=True, slots=True)
+class Global:
+    id: GlobalId
+    name: str
+    source: GlobalSource   # global or builtin
+
+
 @dataclass(frozen=True, slots=True)
 class TracedFunction:
     """ Represents a traced python function. """
@@ -96,6 +108,7 @@ class TracedFunction:
     flags: FunctionFlags = FunctionFlags.NONE
     source_range: SourceRange | None = None
     consts: tuple[Constant, ...] = ()
+    globals: tuple[Global, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
