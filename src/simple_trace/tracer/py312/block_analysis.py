@@ -261,6 +261,11 @@ def _build_exit_state(
 
             case "STORE_FAST":
                 locals[ins.arg] = stack.pop()
+            
+            case "UNPACK_SEQUENCE":
+                stack.pop()
+                for i in reversed(range(ins.arg)):
+                    stack.append(KnownValue(LocalToken(ins.offset, i)))
 
             case _:
                 raise NotImplementedError(

@@ -248,6 +248,18 @@ def lower_block(
                 val = state.stack.pop()
                 state.locals[ins.arg] = val
             
+            case "UNPACK_SEQUENCE":
+                val = state.stack.pop()
+                results = tuple(val_alloc.take_value_id() for _ in range(ins.arg))
+
+                out_ops.append(Op(
+                    id = val_alloc.take_op_id(),
+                    kind = OpKind.UNPACK_SEQUENCE,
+                    results = results,
+                    args = (val,),
+                ))
+                state.stack.extend(reversed(results))
+            
             case _:
                 raise NotImplementedError(f"Unsupported bytecode op {ins.opname}")
     

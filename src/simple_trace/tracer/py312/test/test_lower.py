@@ -525,6 +525,31 @@ def test_lower_unpack_sequence_to_multiple_values() -> None:
     assert isinstance(block.terminator, Return)
 
 
+def test_lower_unpack_sequence_then_use_both_values() -> None:
+    def unpack_sum(pair):
+        a, b = pair
+        return a + b
+
+    func = _lower(unpack_sum)
+
+    assert len(func.blocks) == 1
+    block = func.blocks[0]
+
+    unpack_ops = [op for op in block.ops if op.kind == OpKind.UNPACK_SEQUENCE]
+    binary_ops = [op for op in block.ops if op.kind == OpKind.BINARY_OP]
+
+    assert len(unpack_ops) == 1
+    assert len(binary_ops) == 1
+
+    unpack = unpack_ops[0]
+    add = binary_ops[0]
+
+    assert len(unpack.results) == 2
+    assert set(add.args) == set(unpack.results)
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == add.results[0]
+
+
 def test_lower_while_accumulator_loop() -> None:
     def accumulate(n):
         i = 0

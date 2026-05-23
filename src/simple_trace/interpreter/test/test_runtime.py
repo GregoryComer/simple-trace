@@ -91,3 +91,14 @@ def test_interpreter_reads_frozen_global_binding() -> None:
     )
 
     assert interp.run_entry(()) == 3
+
+
+def test_interpreter_runs_unpack_sequence_sum() -> None:
+    def unpack_sum(pair):
+        a, b = pair
+        return a + b
+
+    traced = _lower(unpack_sum)
+    interp = Interpreter(_single_function_program(traced))
+
+    assert interp.run_entry(((2, 3),)) == 5
