@@ -116,6 +116,19 @@ def lower_block(
                 ))
                 state.stack.append(res)
             
+            case "BINARY_SUBSCR":
+                rhs = state.stack.pop()
+                lhs = state.stack.pop()
+                res = val_alloc.take_value_id()
+
+                out_ops.append(Op(
+                    id = val_alloc.take_op_id(),
+                    kind = OpKind.GET_ITEM,
+                    results = (res,),
+                    args = (lhs, rhs),
+                ))
+                state.stack.append(res)
+            
             case "CALL":
                 res = val_alloc.take_value_id()
 

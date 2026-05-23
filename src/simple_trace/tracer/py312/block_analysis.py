@@ -212,7 +212,7 @@ def _build_exit_state(
     # Simulate the block execution
     for ins in block.instructions:
         match ins.opname:
-            case "BINARY_OP" | "COMPARE_OP":
+            case "BINARY_OP" | "BINARY_SUBSCR" | "COMPARE_OP":
                 stack.pop()
                 stack.pop()
                 stack.append(KnownValue(LocalToken(ins.offset)))
