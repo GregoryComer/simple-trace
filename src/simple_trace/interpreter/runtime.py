@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import builtins as py_builtins
+import itertools
 import operator
 from dataclasses import dataclass
 from typing import Any
@@ -246,6 +247,11 @@ class Interpreter:
 
         if op.kind == OpKind.MAKE_LIST:
             self._store_single_result(frame, op, [self._get_value(frame, arg) for arg in op.args])
+            return
+
+        if op.kind == OpKind.MAKE_DICT:
+            chunked_args = itertools.batched((self._get_value(frame, arg) for arg in op.args), 2)
+            self._store_single_result(frame, op, {k:v for k,v in chunked_args})
             return
 
         if op.kind == OpKind.MAKE_SET:

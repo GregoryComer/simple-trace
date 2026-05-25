@@ -221,6 +221,11 @@ def _build_exit_state(
                 for _ in range(ins.arg):
                     stack.pop()
                 stack.append(KnownValue(LocalToken(ins.offset)))
+
+            case "BUILD_MAP":
+                for _ in range(ins.arg * 2):
+                    stack.pop()
+                stack.append(KnownValue(LocalToken(ins.offset)))
             
             case "CALL":
                 argc = ins.arg

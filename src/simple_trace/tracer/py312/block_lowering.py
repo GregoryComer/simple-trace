@@ -141,6 +141,18 @@ def lower_block(
                 ))
                 state.stack.append(res)
             
+            case "BUILD_MAP":
+                res = context.take_value_id()
+                args = tuple(reversed([state.stack.pop() for _ in range(ins.arg * 2)]))
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.MAKE_DICT,
+                    results = (res,),
+                    args = args,
+                ))
+                state.stack.append(res)
+            
             case "BUILD_TUPLE":
                 res = context.take_value_id()
                 args = tuple(reversed([state.stack.pop() for _ in range(ins.arg)]))
