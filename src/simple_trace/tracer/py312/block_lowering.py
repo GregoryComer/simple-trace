@@ -128,6 +128,29 @@ def lower_block(
                     args = (lhs, rhs),
                 ))
                 state.stack.append(res)
+            
+            case "BINARY_SLICE":
+                stop = state.stack.pop()
+                start = state.stack.pop()
+                container = state.stack.pop()
+
+                slice_val = context.take_value_id()
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.MAKE_SLICE,
+                    results = (slice_val,),
+                    args = (start, stop),
+                ))
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.GET_ITEM,
+                    results = (res,),
+                    args = (container, slice_val),
+                ))
+                state.stack.append(res)
 
             case "BUILD_LIST":
                 res = context.take_value_id()
