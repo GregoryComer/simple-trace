@@ -3,7 +3,7 @@ import copy
 
 from simple_trace.ir.block import Block, BlockParam, BlockTarget, Branch, Jump, Return, Terminator
 from simple_trace.ir.ir import ConstKind
-from simple_trace.ir.op import AttrPayload, BinaryOpPayload, CompareOpKind, CompareOpPayload, ConstPayload, GlobalPayload, Op, OpKind
+from simple_trace.ir.op import AttrPayload, BinaryOpPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, GlobalPayload, Op, OpKind
 from simple_trace.tracer.py312.block_analysis import ConstToken, EntrySlot, EntryState, GlobalToken, KnownValue, SlotKind
 from simple_trace.tracer.py312.bytecode_types import BytecodeBlock
 from simple_trace.tracer.py312.context import LoweringContext
@@ -185,12 +185,17 @@ def lower_block(
                 ))
                 state.stack.append(res)
 
-            case "COMPARE_OP":
+            case "COMPARE_OP" | "IS_OP":
                 rhs = state.stack.pop()
                 lhs = state.stack.pop()
                 res = context.take_value_id()
 
-                op_kind = decode_compare_op_arg(ins.arg)
+                op_kind: CompareOpKind
+                match ins.opname:
+                    case "COMPARE_OP":
+                        op_kind = decode_compare_op_arg(ins.arg)
+                    case "IS_OP":
+                        op_kind = CompareOpKind.IS if ins.arg == 0 else CompareOpKind.IS_NOT
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
@@ -198,6 +203,22 @@ def lower_block(
                     results = (res,),
                     args = (lhs, rhs),
                     payload = CompareOpPayload(op_kind)
+                ))
+                state.stack.append(res)
+            
+            case "CONTAINS_OP":
+                rhs = state.stack.pop()
+                lhs = state.stack.pop()
+                res = context.take_value_id()
+
+                invert = ins.arg != 0
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.CONTAINS,
+                    results = (res,),
+                    args = (lhs, rhs),
+                    payload = ContainsPayload(invert)
                 ))
                 state.stack.append(res)
             

@@ -1061,6 +1061,19 @@ def test_lower_and_interpret_contains_op_membership() -> None:
     assert _lower_and_run(contains, args=([1, 2, 3], 4)) is False
 
 
+def test_lower_and_interpret_contains_op_not_in_membership() -> None:
+    def not_contains(xs, x):
+        return x not in xs
+
+    assert any(
+        ins.opname == "CONTAINS_OP"
+        for ins in dis.get_instructions(not_contains.__code__)
+    )
+
+    assert _lower_and_run(not_contains, args=([1, 2, 3], 2)) is False
+    assert _lower_and_run(not_contains, args=([1, 2, 3], 4)) is True
+
+
 def test_lower_and_interpret_binary_slice_reads_subsequence() -> None:
     def slice_read(xs, a, b):
         return xs[a:b]

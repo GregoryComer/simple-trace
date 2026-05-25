@@ -94,10 +94,14 @@ class CompareOpKind(IntEnum):
     IS = 6
     IS_NOT = 7
 
-
 @dataclass(frozen=True, slots=True)
 class CompareOpPayload:
     op: CompareOpKind
+
+
+@dataclass(frozen=True, slots=True)
+class ContainsPayload:
+    invert: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,7 +114,14 @@ class GlobalPayload:
     id: GlobalId
 
 
-type Payload = AttrPayload | BinaryOpPayload | CompareOpPayload | ConstPayload | GlobalPayload
+type Payload = (
+    AttrPayload
+    | BinaryOpPayload
+    | CompareOpPayload
+    | ContainsPayload
+    | ConstPayload
+    | GlobalPayload
+)
 
 
 @dataclass(frozen=True, slots=True)

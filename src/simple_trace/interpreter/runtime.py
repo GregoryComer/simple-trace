@@ -23,6 +23,7 @@ from simple_trace.ir.op import (
     CompareOpKind,
     CompareOpPayload,
     ConstPayload,
+    ContainsPayload,
     GlobalPayload,
     Op,
     OpKind,
@@ -216,6 +217,14 @@ class Interpreter:
             rhs = self._get_value(frame, op.args[1])
             self._store_single_result(frame, op, self._eval_compare_op(payload.op, lhs, rhs))
             return
+        
+        if op.kind == OpKind.CONTAINS:
+            payload = self._expect_payload(op, ContainsPayload)
+            lhs = self._get_value(frame, op.args[0])
+            rhs = self._get_value(frame, op.args[1])
+            result = lhs not in rhs if payload.invert else lhs in rhs
+            self._store_single_result(frame, op, result)
+            return
 
         if op.kind == OpKind.GET_ITEM:
             lhs = self._get_value(frame, op.args[0])
@@ -305,10 +314,8 @@ class Interpreter:
             OpKind.DICT_MERGE,
             OpKind.UNPACK_EX,
             OpKind.ITER_NEXT,
-            OpKind.CONTAINS,
             OpKind.UNARY_OP,
             OpKind.MAKE_FUNCTION,
-            OpKind.MAKE_DICT,
         }:
             raise NotImplementedError(f"{op.kind} interpretation is not supported yet")
 
