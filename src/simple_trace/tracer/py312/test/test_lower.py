@@ -33,6 +33,20 @@ def _lower(fn):
     )
 
 
+def _lower_and_run(fn, args=(), kwargs=None):
+    func = _lower(fn)
+    program = TracedProgram(
+        entry_function=func.id,
+        functions=(func,),
+    )
+    interp = Interpreter(
+        program,
+        globals_env=fn.__globals__,
+        builtins_env=_builtins_dict(fn),
+    )
+    return interp.run_entry(args, kwargs or {})
+
+
 def test_lower_branchless_add() -> None:
     def forward(x):
         return x + x
@@ -938,3 +952,122 @@ def test_materialize_globals_uses_dense_global_ids_for_stack() -> None:
     assert ops[0].kind == OpKind.GLOBAL
     assert ops[0].payload == GlobalPayload(0)
 
+
+def test_lower_and_interpret_build_tuple_returns_tuple() -> None:
+    def build_pair(x, y):
+        return (x, y)
+
+    assert any(
+        ins.opname == "BUILD_TUPLE"
+        for ins in dis.get_instructions(build_pair.__code__)
+    )
+
+    assert _lower_and_run(build_pair, args=(1, 2)) == (1, 2)
+
+
+def test_lower_and_interpret_build_list_returns_list() -> None:
+    def build_list(x, y):
+        return [x, y]
+
+    assert any(
+        ins.opname == "BUILD_LIST"
+        for ins in dis.get_instructions(build_list.__code__)
+    )
+
+    assert _lower_and_run(build_list, args=(1, 2)) == [1, 2]
+
+
+def test_lower_and_interpret_build_map_returns_dict() -> None:
+    def build_map(k, v):
+        return {k: v}
+
+    assert any(
+        ins.opname == "BUILD_MAP"
+        for ins in dis.get_instructions(build_map.__code__)
+    )
+
+    assert _lower_and_run(build_map, args=("a", 3)) == {"a": 3}
+
+
+def test_lower_and_interpret_store_attr_updates_object() -> None:
+    class Box:
+        def __init__(self):
+            self.value = 0
+
+    def store_attr(box, x):
+        box.value = x
+        return box.value
+
+    assert any(
+        ins.opname == "STORE_ATTR" and "value" in ins.argrepr
+        for ins in dis.get_instructions(store_attr.__code__)
+    )
+
+    assert _lower_and_run(store_attr, args=(Box(), 5)) == 5
+
+
+def test_lower_and_interpret_store_subscr_updates_container() -> None:
+    def store_subscr(d, k, v):
+        d[k] = v
+        return d[k]
+
+    assert any(
+        ins.opname == "STORE_SUBSCR"
+        for ins in dis.get_instructions(store_subscr.__code__)
+    )
+
+    assert _lower_and_run(store_subscr, args=({}, "a", 3)) == 3
+
+
+def test_lower_and_interpret_call_function_ex_splat_args() -> None:
+    def add2(a, b):
+        return a + b
+
+    def call_splat(f, args):
+        return f(*args)
+
+    assert any(
+        ins.opname == "CALL_FUNCTION_EX"
+        for ins in dis.get_instructions(call_splat.__code__)
+    )
+
+    assert _lower_and_run(call_splat, args=(add2, (1, 2))) == 3
+
+
+def test_lower_and_interpret_is_op_identity_compare() -> None:
+    def is_same(x, y):
+        return x is y
+
+    assert any(
+        ins.opname == "IS_OP"
+        for ins in dis.get_instructions(is_same.__code__)
+    )
+
+    marker = object()
+    assert _lower_and_run(is_same, args=(marker, marker)) is True
+    assert _lower_and_run(is_same, args=(object(), object())) is False
+
+
+def test_lower_and_interpret_contains_op_membership() -> None:
+    def contains(xs, x):
+        return x in xs
+
+    assert any(
+        ins.opname == "CONTAINS_OP"
+        for ins in dis.get_instructions(contains.__code__)
+    )
+
+    assert _lower_and_run(contains, args=([1, 2, 3], 2)) is True
+    assert _lower_and_run(contains, args=([1, 2, 3], 4)) is False
+
+
+def test_lower_and_interpret_binary_slice_reads_subsequence() -> None:
+    def slice_read(xs, a, b):
+        return xs[a:b]
+
+    assert any(
+        ins.opname == "BINARY_SLICE"
+        for ins in dis.get_instructions(slice_read.__code__)
+    )
+
+    assert _lower_and_run(slice_read, args=([0, 1, 2, 3], 1, 3)) == [1, 2]

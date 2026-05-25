@@ -128,6 +128,30 @@ def lower_block(
                     args = (lhs, rhs),
                 ))
                 state.stack.append(res)
+
+            case "BUILD_LIST":
+                res = context.take_value_id()
+                args = tuple(reversed([state.stack.pop() for _ in range(ins.arg)]))
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.MAKE_LIST,
+                    results = (res,),
+                    args = args,
+                ))
+                state.stack.append(res)
+            
+            case "BUILD_TUPLE":
+                res = context.take_value_id()
+                args = tuple(reversed([state.stack.pop() for _ in range(ins.arg)]))
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.MAKE_TUPLE,
+                    results = (res,),
+                    args = args,
+                ))
+                state.stack.append(res)
             
             case "CALL":
                 res = context.take_value_id()
