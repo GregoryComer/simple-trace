@@ -301,8 +301,13 @@ class Interpreter:
             (arg,) = op.args
             self._store_single_result(frame, op, getattr(self._get_value(frame, arg), payload.name))
             return
+        if op.kind == OpKind.SET_ATTR:
+            payload = self._expect_payload(op, AttrPayload)
+            obj = self._get_value(frame, op.args[0])
+            value = self._get_value(frame, op.args[1])
+            setattr(obj, payload.name, value)
+            return
         if op.kind in {
-            OpKind.SET_ATTR,
             OpKind.DEL_ATTR,
             OpKind.SET_ITEM,
             OpKind.DEL_ITEM,

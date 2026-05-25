@@ -314,6 +314,10 @@ def _build_exit_state(
             case "RETURN_CONST":
                 pass
 
+            case "STORE_ATTR":
+                stack.pop()  # obj
+                stack.pop()  # value
+
             case "STORE_FAST":
                 locals[ins.arg] = stack.pop()
             

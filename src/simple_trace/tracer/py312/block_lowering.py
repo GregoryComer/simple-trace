@@ -408,7 +408,19 @@ def lower_block(
             case "RETURN_VALUE":
                 val = state.stack.pop()
                 terminator = Return(val)
-            
+
+            case "STORE_ATTR":
+                obj = state.stack.pop()
+                value = state.stack.pop()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.SET_ATTR,
+                    results = (),
+                    args = (obj, value),
+                    payload = AttrPayload(context.code.co_names[ins.arg])
+                ))
+
             case "STORE_FAST":
                 val = state.stack.pop()
                 state.locals[ins.arg] = val
