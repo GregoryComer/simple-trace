@@ -2,12 +2,12 @@ from dataclasses import dataclass
 import copy
 
 from simple_trace.ir.block import Block, BlockParam, BlockTarget, Branch, Jump, Return, Terminator
-from simple_trace.ir.ir import Constant
-from simple_trace.ir.op import BinaryOpPayload, CompareOpPayload, ConstPayload, GlobalPayload, Op, OpKind
-from simple_trace.tracer.py312.block_analysis import ConstToken, EntrySlot, EntryState, GlobalToken, KnownValue, MergedValue, SlotKind, UnboundValue
+from simple_trace.ir.ir import ConstKind
+from simple_trace.ir.op import AttrPayload, BinaryOpPayload, CompareOpKind, CompareOpPayload, ConstPayload, GlobalPayload, Op, OpKind
+from simple_trace.tracer.py312.block_analysis import ConstToken, EntrySlot, EntryState, GlobalToken, KnownValue, SlotKind
 from simple_trace.tracer.py312.bytecode_types import BytecodeBlock
+from simple_trace.tracer.py312.context import LoweringContext
 from simple_trace.tracer.py312.encoding import decode_binary_op_arg, decode_compare_op_arg
-from simple_trace.tracer.py312.lower import ValueAllocator
 from ...ir.ids import BlockId, ConstId, GlobalId, ValueId
 
 """
@@ -65,18 +65,18 @@ def lower_block(
         frame_state: FrameState,
         entry_state: EntryState,
         entry_states: dict[BlockId, EntryState],
-        global_map: dict[int, GlobalId], # co_names indices to GlobalId
-        val_alloc: ValueAllocator,
-    ) -> tuple[Block, FrameState]:
+        context: LoweringContext,
+    ) -> tuple[Block, list[FrameState]]:
 
     state = copy.deepcopy(frame_state)
+    exit_states: list[FrameState] | None = None
     params: list[BlockParam] = []
     out_ops: list[Op] = []
     terminator: Terminator | None = None
 
     # Allocate block param values and bind to state slots.
     for slot in entry_state.param_bindings:
-        val = val_alloc.take_value_id()
+        val = context.take_value_id()
         params.append(BlockParam(val))
 
         match slot.kind:
@@ -88,13 +88,13 @@ def lower_block(
                 raise RuntimeError("Unknown SlotKind.")
     
     # Allocate value IDs for known constants.
-    out_ops += _materialize_consts_and_globals(entry_state, state, val_alloc)
+    out_ops += _materialize_consts_and_globals(entry_state, state, context)
 
     # Helper method to build BlockTargets - resolving args from current state.
-    def build_block_target(block_id: BlockId) -> BlockTarget:
+    def build_block_target(block_id: BlockId, frame_state: FrameState | None = None) -> BlockTarget:
         return BlockTarget(
             block = block_id,
-            args = _build_block_args(state, entry_states[block_id])
+            args = _build_block_args(frame_state or state, entry_states[block_id])
         )
     
     for ins in bytecode.instructions:
@@ -103,12 +103,12 @@ def lower_block(
             case "BINARY_OP":
                 rhs = state.stack.pop()
                 lhs = state.stack.pop()
-                res = val_alloc.take_value_id()
+                res = context.take_value_id()
 
                 is_inplace, op_kind = decode_binary_op_arg(ins.arg)
 
                 out_ops.append(Op(
-                    id = val_alloc.take_op_id(),
+                    id = context.take_op_id(),
                     kind = OpKind.INPLACE_OP if is_inplace else OpKind.BINARY_OP,
                     results = (res,),
                     args = (lhs, rhs),
@@ -119,10 +119,10 @@ def lower_block(
             case "BINARY_SUBSCR":
                 rhs = state.stack.pop()
                 lhs = state.stack.pop()
-                res = val_alloc.take_value_id()
+                res = context.take_value_id()
 
                 out_ops.append(Op(
-                    id = val_alloc.take_op_id(),
+                    id = context.take_op_id(),
                     kind = OpKind.GET_ITEM,
                     results = (res,),
                     args = (lhs, rhs),
@@ -130,18 +130,19 @@ def lower_block(
                 state.stack.append(res)
             
             case "CALL":
-                res = val_alloc.take_value_id()
+                res = context.take_value_id()
 
                 argc = ins.arg
                 args = tuple(reversed([state.stack.pop() for _ in range(argc)]))
                 callable = state.stack.pop()
                 self = state.stack.pop()
 
+                # We don't use fast call convention in our stack lowering model.
                 if self != NullValue():
-                    raise NotImplementedError() # TODO
+                    raise NotImplementedError() 
 
                 out_ops.append(Op(
-                    id = val_alloc.take_op_id(),
+                    id = context.take_op_id(),
                     kind = OpKind.CALL,
                     results = (res,),
                     args = (callable, *args),
@@ -151,28 +152,86 @@ def lower_block(
             case "COMPARE_OP":
                 rhs = state.stack.pop()
                 lhs = state.stack.pop()
-                res = val_alloc.take_value_id()
+                res = context.take_value_id()
 
                 op_kind = decode_compare_op_arg(ins.arg)
 
                 out_ops.append(Op(
-                    id = val_alloc.take_op_id(),
+                    id = context.take_op_id(),
                     kind = OpKind.COMPARE_OP,
                     results = (res,),
                     args = (lhs, rhs),
                     payload = CompareOpPayload(op_kind)
                 ))
                 state.stack.append(res)
+            
+            case "END_FOR":
+                pass
 
-            case "LOAD_CONST":
-                res = val_alloc.take_value_id()
+            case "FOR_ITER":
+                iter = state.stack.pop()
+
+                has_next = context.take_value_id()
+                item = context.take_value_id()
 
                 out_ops.append(Op(
-                    id = val_alloc.take_op_id(),
+                    id=context.take_op_id(),
+                    kind=OpKind.ITER_NEXT,
+                    results=(has_next, item),
+                    args=(iter,),
+                ))
+
+                exit_state = copy.deepcopy(state)
+                body_state = copy.deepcopy(state)
+
+                body_state.stack.append(iter)
+                body_state.stack.append(item)
+
+                terminator = Branch(
+                    cond=has_next,
+                    true_target=build_block_target(bytecode.successors[1], body_state),
+                    false_target=build_block_target(bytecode.successors[0], exit_state),
+                )
+
+                exit_states = [exit_state, body_state]
+                
+            case "GET_ITER":
+                src = state.stack.pop()
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.GET_ITER,
+                    results = (res,),
+                    args = (src,),
+                ))
+                state.stack.append(res)
+
+            case "LOAD_CONST":
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
                     kind = OpKind.CONST,
                     results = (res,),
                     args = (),
                     payload = ConstPayload(ins.arg)
+                ))
+                state.stack.append(res)
+            
+            case "LOAD_ATTR":
+                res = context.take_value_id()
+                val = state.stack.pop()
+
+                if ins.arg & 1:
+                    state.stack.append(NullValue())
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.GET_ATTR,
+                    results = (res,),
+                    args = (val,),
+                    payload = AttrPayload(context.code.co_names[ins.arg >> 1])
                 ))
                 state.stack.append(res)
 
@@ -187,11 +246,11 @@ def lower_block(
                 if ins.arg & 1:
                     state.stack.append(NullValue())
                 
-                global_id = global_map[ins.arg >> 1]
+                global_id = context.global_map[ins.arg >> 1]
 
-                res = val_alloc.take_value_id()
+                res = context.take_value_id()
                 out_ops.append(Op(
-                    id = val_alloc.take_op_id(),
+                    id = context.take_op_id(),
                     kind = OpKind.GLOBAL,
                     results = (res,),
                     args = (),
@@ -204,19 +263,45 @@ def lower_block(
                 "POP_JUMP_IF_NONE" | "POP_JUMP_IF_NOT_NONE"
             ):
                 val = state.stack.pop()
-                val_as_bool = val_alloc.take_value_id()
+                val_as_bool = context.take_value_id()
 
-                out_ops.append(Op(
-                    id = val_alloc.take_op_id(),
-                    kind = OpKind.TO_BOOL,
-                    results = (val_as_bool,),
-                    args = (val,)
-                ))
+                # For IF_TRUE/FALSE, convert to bool. For IS_[NOT]_NONE,
+                # materialize a NONE constant and add a convert op.
+                match ins.opname:
+                    case "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE":
+                        out_ops.append(Op(
+                            id = context.take_op_id(),
+                            kind = OpKind.TO_BOOL,
+                            results = (val_as_bool,),
+                            args = (val,)
+                        ))
+
+                    case "POP_JUMP_IF_NONE" | "POP_JUMP_IF_NOT_NONE":
+                        none_const: ConstId = context.get_or_add_constant(ConstKind.NONE, None)
+                        none_val = context.take_value_id()
+                        
+                        out_ops.append(Op(
+                            id = context.take_op_id(),
+                            kind = OpKind.CONST,
+                            results = (none_val,),
+                            args = (),
+                            payload = ConstPayload(none_const)
+                        ))
+
+                        out_ops.append(Op(
+                            id = context.take_op_id(),
+                            kind = OpKind.COMPARE_OP,
+                            results = (val_as_bool,),
+                            args = (val, none_val),
+                            payload = CompareOpPayload(
+                                CompareOpKind.IS if ins.opname == "POP_JUMP_IF_NOT_NONE" else CompareOpKind.IS_NOT
+                            )
+                        ))
 
                 true_target = build_block_target(bytecode.successors[1])
                 false_target = build_block_target(bytecode.successors[0])
 
-                if ins.opname in ("POP_JUMP_IF_TRUE", "POP_JUMP_IF_NOT_NONE"):
+                if ins.opname == "POP_JUMP_IF_TRUE":
                     true_target, false_target = false_target, true_target
 
                 terminator = Branch(
@@ -229,10 +314,10 @@ def lower_block(
                 pass
             
             case "RETURN_CONST":
-                res = val_alloc.take_value_id()
+                res = context.take_value_id()
 
                 out_ops.append(Op(
-                    id = val_alloc.take_op_id(),
+                    id = context.take_op_id(),
                     kind = OpKind.CONST,
                     results = (res,),
                     args = (),
@@ -250,10 +335,10 @@ def lower_block(
             
             case "UNPACK_SEQUENCE":
                 val = state.stack.pop()
-                results = tuple(val_alloc.take_value_id() for _ in range(ins.arg))
+                results = tuple(context.take_value_id() for _ in range(ins.arg))
 
                 out_ops.append(Op(
-                    id = val_alloc.take_op_id(),
+                    id = context.take_op_id(),
                     kind = OpKind.UNPACK_SEQUENCE,
                     results = results,
                     args = (val,),
@@ -275,7 +360,7 @@ def lower_block(
             terminator = terminator,
             source_range = bytecode.source_range,
         ),
-        state
+        exit_states or [state] * len(bytecode.successors)
     )
 
 def _build_block_args(
@@ -301,7 +386,7 @@ def _build_block_args(
 def _materialize_consts_and_globals(
     entry_state: EntryState,
     frame_state: FrameState,
-    alloc: ValueAllocator,
+    context: LoweringContext,
 ) -> list[Op]:
     """ 
     Emit ops to materialize constants and global refs. Return the list of ops.
@@ -309,9 +394,9 @@ def _materialize_consts_and_globals(
     ops: list[Op] = []
 
     def emit_const(const_id: ConstId) -> ValueId:
-        val_id = alloc.take_value_id()
+        val_id = context.take_value_id()
         ops.append(Op(
-            id=alloc.take_op_id(),
+            id=context.take_op_id(),
             kind=OpKind.CONST,
             args=(),
             results=(val_id,),
@@ -319,10 +404,14 @@ def _materialize_consts_and_globals(
         ))
         return val_id
 
-    def emit_global(global_id: GlobalId) -> ValueId:
-        val_id = alloc.take_value_id()
+    def emit_global(global_slot: int) -> ValueId:
+        # Note that global_slot indexes co_names, not our
+        # globals table - we have to map.
+        global_id = context.global_map[global_slot]
+
+        val_id = context.take_value_id()
         ops.append(Op(
-            id=alloc.take_op_id(),
+            id=context.take_op_id(),
             kind=OpKind.GLOBAL,
             args=(),
             results=(val_id,),
@@ -332,16 +421,16 @@ def _materialize_consts_and_globals(
     
     for i, val in enumerate(entry_state.locals):
         match val:
-            case KnownValue(ConstToken(const_id)):
-                frame_state.locals[i] = emit_const(const_id)
-            case KnownValue(GlobalToken(global_id)):
-                frame_state.locals[i] = emit_global(global_id)
+            case KnownValue(ConstToken(const_slot)):
+                frame_state.locals[i] = emit_const(const_slot)
+            case KnownValue(GlobalToken(global_slot)):
+                frame_state.locals[i] = emit_global(global_slot)
         
     for i, val in enumerate(entry_state.stack):
         match val:
-            case KnownValue(ConstToken(const_id)):
-                frame_state.stack[i] = emit_const(const_id)
-            case KnownValue(GlobalToken(global_id)):
-                frame_state.stack[i] = emit_global(global_id)
+            case KnownValue(ConstToken(const_slot)):
+                frame_state.stack[i] = emit_const(const_slot)
+            case KnownValue(GlobalToken(global_slot)):
+                frame_state.stack[i] = emit_global(global_slot)
     
     return ops

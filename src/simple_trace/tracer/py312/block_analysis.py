@@ -1,12 +1,11 @@
 import copy
 from enum import IntEnum
-import types
 from dataclasses import dataclass
 
-from simple_trace.ir.block import BlockParam
 from simple_trace.ir.ids import BlockId
 from simple_trace.ir.ir import FunctionParam
-from simple_trace.tracer.py312.bytecode_types import BytecodeBlock, BytecodeFunction
+from simple_trace.tracer.py312.context import LoweringContext
+from simple_trace.tracer.py312.bytecode_types import BytecodeBlock
 from simple_trace.tracer.py312.liveness import find_live_in_locals
 
 """
@@ -51,7 +50,7 @@ ProvenanceToken = ConstToken | GlobalToken | LocalToken | NullToken | ParamToken
 @dataclass(frozen=True, slots=True)
 class KnownValue:
     """ Represents a value that takes the same value on all paths. """
-    token: ProvenanceToken
+    token: "ValueProvenance"
 
 @dataclass(frozen=True, slots=True)
 class MergedValue:
@@ -74,13 +73,13 @@ def merge_provenance(a: ValueProvenance, b: ValueProvenance) -> ValueProvenance:
     single provenance descriptor.
     """
     match (a, b):
-        case (NullToken(), NullToken()):
-            return NullToken()
+        case (KnownValue(NullToken()), KnownValue(NullToken())):
+            return KnownValue(NullToken())
         case (UnboundValue(), UnboundValue()):
             return UnboundValue()
         case (KnownValue(tok_a), KnownValue(tok_b)) if tok_a == tok_b:
             return KnownValue(tok_a)
-        case (NullToken(), _) | (_, NullToken()):
+        case (KnownValue(NullToken()), _) | (_, KnownValue(NullToken())):
             raise NotImplementedError("Can't merge null sentinels.")
         case _:
             return MergedValue()
@@ -128,11 +127,12 @@ class EntryState:
         )
 
 def find_entry_states(
-    code: types.CodeType,
-    bytecode: BytecodeFunction,
+    context: LoweringContext,
     params: list[FunctionParam]
 ) -> list[EntryState]:
     """ Determine which locals are bound and the stack depth in each block. """
+    code = context.code
+    bytecode = context.func
 
     # Only parameters are bound on entry.
     initial_locals = [KnownValue(ParamToken(i)) if i < len(params) else UnboundValue() for i in range(code.co_nlocals)]
@@ -229,9 +229,48 @@ def _build_exit_state(
 
             case "DELETE_FAST":
                 locals[ins.arg] = UnboundValue()
+            
+            case "END_FOR":
+                pass
+            
+            case "FOR_ITER":
+                assert ins == block.instructions[-1]
+                iter = stack.pop()
+                
+                # Exit state differs for taken/not-taken
+                # Iter and item stay on stack if not exiting loop
+
+                # State when exiting loop (iter finished)
+                exit_state = EntryState(
+                    locals=copy.copy(locals),
+                    param_bindings=copy.copy(state.param_bindings),
+                    stack=copy.copy(stack),
+                )
+
+                stack.append(iter)
+                stack.append(KnownValue(LocalToken(ins.offset, 1)))
+                body_stack = EntryState(
+                    locals=locals,
+                    param_bindings=copy.copy(state.param_bindings),
+                    stack=stack,
+                )
+
+                return [exit_state, body_stack]
+            
+            case "GET_ITER":
+                stack.pop()
+                stack.append(KnownValue(LocalToken(ins.offset)))
 
             case "JUMP_BACKWARD" | "JUMP_FORWARD":
                 pass
+        
+            case "LOAD_ATTR":
+                stack.pop()
+
+                if ins.arg & 1: # Self call protocol
+                    stack.append(KnownValue(NullToken()))
+
+                stack.append(KnownValue(LocalToken(ins.offset)))
 
             case "LOAD_CONST":
                 stack.append(KnownValue(ConstToken(ins.arg)))
@@ -277,4 +316,4 @@ def _build_exit_state(
         param_bindings=copy.copy(state.param_bindings),
         stack=stack,
     )
-    return [exit_state] * len(block.successors) # TODO Handle divergent state
+    return [exit_state] * len(block.successors)

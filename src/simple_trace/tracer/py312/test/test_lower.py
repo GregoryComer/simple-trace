@@ -1,7 +1,13 @@
+import pytest
+
 from simple_trace.interpreter import Interpreter
 from simple_trace.ir.block import Branch, Jump, Return
-from simple_trace.ir.ir import ConstKind, ParameterKind, TracedProgram
-from simple_trace.ir.op import BinaryOpKind, BinaryOpPayload, ConstPayload, Op, OpId, OpKind
+from simple_trace.ir.ir import ConstKind, Global, GlobalSource, ParameterKind, TracedProgram
+from simple_trace.ir.op import BinaryOpKind, BinaryOpPayload, CompareOpKind, CompareOpPayload, ConstPayload, GlobalPayload, Op, OpId, OpKind
+from simple_trace.tracer.py312.block_analysis import EntryState, GlobalToken, KnownValue
+from simple_trace.tracer.py312.block_lowering import FrameState, _materialize_consts_and_globals
+from simple_trace.tracer.py312.context import LoweringContext
+from simple_trace.tracer.py312.decode import decode
 from simple_trace.tracer.py312.lower import lower
 
 import dis
@@ -419,6 +425,64 @@ def test_lower_not_none_guard_builds_cfg() -> None:
     assert isinstance(none_block.terminator, Return)
 
 
+def test_lower_none_guard_uses_identity_compare_and_jumps_on_true() -> None:
+    def maybe_default(x):
+        if x is None:
+            return 0
+        return x
+
+    assert "POP_JUMP_IF_NOT_NONE" in [
+        ins.opname for ins in dis.get_instructions(maybe_default.__code__)
+    ]
+
+    func = _lower(maybe_default)
+
+    assert len(func.blocks) == 3
+
+    entry, none_block, value_block = func.blocks
+
+    assert len(entry.ops) == 2
+    assert entry.ops[0].kind == OpKind.CONST
+    assert entry.ops[0].payload == ConstPayload(id=0)
+    assert entry.ops[1].kind == OpKind.COMPARE_OP
+    assert entry.ops[1].payload == CompareOpPayload(CompareOpKind.IS)
+    assert entry.ops[1].args == (0, entry.ops[0].results[0])
+
+    assert isinstance(entry.terminator, Branch)
+    assert entry.terminator.cond == entry.ops[1].results[0]
+    assert entry.terminator.true_target.block == none_block.id
+    assert entry.terminator.false_target.block == value_block.id
+
+
+def test_lower_not_none_guard_uses_identity_compare_and_jumps_on_true() -> None:
+    def maybe_value(x):
+        if x is not None:
+            return x
+        return 0
+
+    assert "POP_JUMP_IF_NONE" in [
+        ins.opname for ins in dis.get_instructions(maybe_value.__code__)
+    ]
+
+    func = _lower(maybe_value)
+
+    assert len(func.blocks) == 3
+
+    entry, value_block, none_block = func.blocks
+
+    assert len(entry.ops) == 2
+    assert entry.ops[0].kind == OpKind.CONST
+    assert entry.ops[0].payload == ConstPayload(id=0)
+    assert entry.ops[1].kind == OpKind.COMPARE_OP
+    assert entry.ops[1].payload == CompareOpPayload(CompareOpKind.IS_NOT)
+    assert entry.ops[1].args == (0, entry.ops[0].results[0])
+
+    assert isinstance(entry.terminator, Branch)
+    assert entry.terminator.cond == entry.ops[1].results[0]
+    assert entry.terminator.true_target.block == value_block.id
+    assert entry.terminator.false_target.block == none_block.id
+
+
 def test_lower_builtin_call_returns_result() -> None:
     def call_helper(x):
         return abs(x)
@@ -449,6 +513,106 @@ def test_lower_and_interpret_builtin_call_returns_result() -> None:
     interp = Interpreter(program)
 
     assert interp.run_entry((-3,)) == 3
+
+
+def test_lower_plain_attribute_read_returns_result() -> None:
+    def read_attr(obj):
+        return obj.value
+
+    assert any(
+        ins.opname == "LOAD_ATTR"
+        and "value" in ins.argrepr
+        and "NULL|self" not in ins.argrepr
+        for ins in dis.get_instructions(read_attr.__code__)
+    )
+
+    func = _lower(read_attr)
+
+    assert len(func.blocks) == 1
+    block = func.blocks[0]
+
+    attr_ops = [
+        op for op in block.ops
+        if op.kind == OpKind.GET_ATTR
+    ]
+    assert len(attr_ops) == 1
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == attr_ops[0].results[0]
+
+
+def test_lower_and_interpret_plain_attribute_read_returns_result() -> None:
+    class Box:
+        def __init__(self, value):
+            self.value = value
+
+    def read_attr(obj):
+        return obj.value
+
+    assert any(
+        ins.opname == "LOAD_ATTR"
+        and "value" in ins.argrepr
+        and "NULL|self" not in ins.argrepr
+        for ins in dis.get_instructions(read_attr.__code__)
+    )
+
+    func = _lower(read_attr)
+    program = TracedProgram(
+        entry_function=func.id,
+        functions=(func,),
+    )
+    interp = Interpreter(program)
+
+    assert interp.run_entry((Box(3),)) == 3
+
+
+def test_lower_fast_self_method_call_returns_result() -> None:
+    class Box:
+        def inc(self, x):
+            return x + 1
+
+    def call_method(box, x):
+        return box.inc(x)
+
+    assert any(
+        ins.opname == "LOAD_ATTR" and "NULL|self + inc" in ins.argrepr
+        for ins in dis.get_instructions(call_method.__code__)
+    )
+
+    func = _lower(call_method)
+
+    assert len(func.blocks) == 1
+    block = func.blocks[0]
+
+    call_ops = [
+        op for op in block.ops
+        if op.kind in (OpKind.CALL, OpKind.CALL_EXTERN)
+    ]
+    assert len(call_ops) == 1
+    assert isinstance(block.terminator, Return)
+    assert block.terminator.value == call_ops[0].results[0]
+
+
+def test_lower_and_interpret_fast_self_method_call_returns_result() -> None:
+    class Box:
+        def inc(self, x):
+            return x + 1
+
+    def call_method(box, x):
+        return box.inc(x)
+
+    assert any(
+        ins.opname == "LOAD_ATTR" and "NULL|self + inc" in ins.argrepr
+        for ins in dis.get_instructions(call_method.__code__)
+    )
+
+    func = _lower(call_method)
+    program = TracedProgram(
+        entry_function=func.id,
+        functions=(func,),
+    )
+    interp = Interpreter(program)
+
+    assert interp.run_entry((Box(), 3)) == 4
 
 
 def test_lower_read_global_returns_global_value() -> None:
@@ -725,3 +889,52 @@ def test_lower_while_accumulator_uses_loop_carried_block_params() -> None:
     exit_block = return_blocks[0]
     assert len(exit_block.params) == 1
     assert exit_block.terminator.value == exit_block.params[0].id
+
+
+def test_materialize_globals_uses_dense_global_ids() -> None:
+    def dummy():
+        return None
+
+    context = LoweringContext(
+        code=dummy.__code__,
+        func=decode(dummy.__code__),
+        globals=(Global(id=0, name="abs", source=GlobalSource.BUILTIN),),
+        global_map={7: 0},
+    )
+    entry_state = EntryState(
+        locals=[KnownValue(GlobalToken(7))],
+        param_bindings=[],
+        stack=[],
+    )
+    frame_state = FrameState(locals=[None], stack=[])
+
+    ops = _materialize_consts_and_globals(entry_state, frame_state, context)
+
+    assert len(ops) == 1
+    assert ops[0].kind == OpKind.GLOBAL
+    assert ops[0].payload == GlobalPayload(0)
+
+
+def test_materialize_globals_uses_dense_global_ids_for_stack() -> None:
+    def dummy():
+        return None
+
+    context = LoweringContext(
+        code=dummy.__code__,
+        func=decode(dummy.__code__),
+        globals=(Global(id=0, name="abs", source=GlobalSource.BUILTIN),),
+        global_map={7: 0},
+    )
+    entry_state = EntryState(
+        locals=[],
+        param_bindings=[],
+        stack=[KnownValue(GlobalToken(7))],
+    )
+    frame_state = FrameState(locals=[], stack=[None])
+
+    ops = _materialize_consts_and_globals(entry_state, frame_state, context)
+
+    assert len(ops) == 1
+    assert ops[0].kind == OpKind.GLOBAL
+    assert ops[0].payload == GlobalPayload(0)
+

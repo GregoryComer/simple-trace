@@ -58,6 +58,11 @@ class OpKind(StrEnum):
     GLOBAL = "global"
 
 
+@dataclass(frozen=True, slots=True)
+class AttrPayload:
+    name: str
+
+
 class BinaryOpKind(IntEnum):
     ADD = 0
     AND = 1
@@ -86,6 +91,8 @@ class CompareOpKind(IntEnum):
     NE = 3
     GT = 4
     GE = 5
+    IS = 6
+    IS_NOT = 7
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +110,7 @@ class GlobalPayload:
     id: GlobalId
 
 
-type Payload = BinaryOpPayload | CompareOpPayload | ConstPayload | GlobalPayload
+type Payload = AttrPayload | BinaryOpPayload | CompareOpPayload | ConstPayload | GlobalPayload
 
 
 @dataclass(frozen=True, slots=True)

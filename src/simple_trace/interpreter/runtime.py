@@ -16,6 +16,7 @@ from simple_trace.ir.ir import (
     TracedProgram,
 )
 from simple_trace.ir.op import (
+    AttrPayload,
     BinaryOpKind,
     BinaryOpPayload,
     CompareOpKind,
@@ -281,7 +282,10 @@ class Interpreter:
         if op.kind == OpKind.CALL_EXTERN:
             raise NotImplementedError("CALL_EXTERN interpretation is not supported yet")
         if op.kind == OpKind.GET_ATTR:
-            raise NotImplementedError("GET_ATTR interpretation is not supported yet")
+            payload = self._expect_payload(op, AttrPayload)
+            (arg,) = op.args
+            self._store_single_result(frame, op, getattr(self._get_value(frame, arg), payload.name))
+            return
         if op.kind in {
             OpKind.SET_ATTR,
             OpKind.DEL_ATTR,
@@ -457,4 +461,8 @@ class Interpreter:
                 return lhs > rhs
             case CompareOpKind.GE:
                 return lhs >= rhs
+            case CompareOpKind.IS:
+                return lhs is rhs
+            case CompareOpKind.IS_NOT:
+                return lhs is not rhs
         raise NotImplementedError(f"Unsupported compare op {kind}")
