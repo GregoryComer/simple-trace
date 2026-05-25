@@ -421,6 +421,18 @@ def lower_block(
                     payload = AttrPayload(context.code.co_names[ins.arg])
                 ))
 
+            case "STORE_SUBSCR":
+                key = state.stack.pop()
+                container = state.stack.pop()
+                value = state.stack.pop()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.SET_ITEM,
+                    results = (),
+                    args = (container, key, value),
+                ))
+
             case "STORE_FAST":
                 val = state.stack.pop()
                 state.locals[ins.arg] = val

@@ -307,9 +307,14 @@ class Interpreter:
             value = self._get_value(frame, op.args[1])
             setattr(obj, payload.name, value)
             return
+        if op.kind == OpKind.SET_ITEM:
+            container = self._get_value(frame, op.args[0])
+            key = self._get_value(frame, op.args[1])
+            value = self._get_value(frame, op.args[2])
+            container[key] = value
+            return
         if op.kind in {
             OpKind.DEL_ATTR,
-            OpKind.SET_ITEM,
             OpKind.DEL_ITEM,
             OpKind.LIST_APPEND,
             OpKind.LIST_EXTEND,

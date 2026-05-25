@@ -318,6 +318,11 @@ def _build_exit_state(
                 stack.pop()  # obj
                 stack.pop()  # value
 
+            case "STORE_SUBSCR":
+                stack.pop()  # key
+                stack.pop()  # container
+                stack.pop()  # value
+
             case "STORE_FAST":
                 locals[ins.arg] = stack.pop()
             
