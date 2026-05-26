@@ -376,12 +376,22 @@ class Interpreter:
             base.extend(iterable)
             self._store_single_result(frame, op, base)
             return
+        if op.kind == OpKind.SET_UPDATE:
+            base = set(self._get_value(frame, op.args[0]))
+            iterable = self._get_value(frame, op.args[1])
+            base.update(iterable)
+            self._store_single_result(frame, op, base)
+            return
+        if op.kind == OpKind.SET_ADD:
+            base = set(self._get_value(frame, op.args[0]))
+            value = self._get_value(frame, op.args[1])
+            base.add(value)
+            self._store_single_result(frame, op, base)
+            return
         if op.kind in {
             OpKind.DEL_ATTR,
             OpKind.DEL_ITEM,
             OpKind.LIST_APPEND,
-            OpKind.SET_ADD,
-            OpKind.SET_UPDATE,
             OpKind.ITER_NEXT,
             OpKind.UNARY_OP,
             OpKind.MAKE_FUNCTION,

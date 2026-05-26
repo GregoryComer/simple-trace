@@ -180,6 +180,18 @@ def lower_block(
                     args = args,
                 ))
                 state.stack.append(res)
+
+            case "BUILD_SET":
+                res = context.take_value_id()
+                args = tuple(reversed([state.stack.pop() for _ in range(arg)]))
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.MAKE_SET,
+                    results = (res,),
+                    args = args,
+                ))
+                state.stack.append(res)
             
             case "BUILD_MAP":
                 res = context.take_value_id()
@@ -271,6 +283,32 @@ def lower_block(
                     kind = OpKind.LIST_EXTEND,
                     results = (res,),
                     args = (base, iterable),
+                ))
+                state.stack[-arg] = res
+
+            case "SET_UPDATE":
+                iterable = state.stack.pop()
+                base = state.stack[-arg]
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.SET_UPDATE,
+                    results = (res,),
+                    args = (base, iterable),
+                ))
+                state.stack[-arg] = res
+
+            case "SET_ADD":
+                value = state.stack.pop()
+                base = state.stack[-arg]
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.SET_ADD,
+                    results = (res,),
+                    args = (base, value),
                 ))
                 state.stack[-arg] = res
             
