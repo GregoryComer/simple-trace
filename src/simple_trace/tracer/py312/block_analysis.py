@@ -252,9 +252,12 @@ def _build_exit_state(
                 stack.pop()  # source mapping / iterable
                 stack[-arg] = KnownValue(LocalToken(ins.offset))
 
-            case "SET_ADD":
+            case "LIST_APPEND" | "SET_ADD":
                 stack.pop()  # value
                 stack[-arg] = KnownValue(LocalToken(ins.offset))
+
+            case "SWAP":
+                stack[-1], stack[-arg] = stack[-arg], stack[-1]
             
             case "CALL":
                 argc = arg
@@ -332,6 +335,10 @@ def _build_exit_state(
         
             case "LOAD_FAST" | "LOAD_FAST_CHECK":
                 stack.append(locals[arg])
+
+            case "LOAD_FAST_AND_CLEAR":
+                stack.append(locals[arg])
+                locals[arg] = UnboundValue()
             
             case "LOAD_GLOBAL":
                 if arg & 1:

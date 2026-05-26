@@ -239,6 +239,22 @@ class Interpreter:
             self._store_single_result(frame, op, iter(self._get_value(frame, arg)))
             return
 
+        if op.kind == OpKind.ITER_NEXT:
+            if len(op.args) != 1:
+                raise RuntimeError("ITER_NEXT expects exactly one input")
+            if len(op.results) != 2:
+                raise RuntimeError("ITER_NEXT expects exactly two results")
+
+            iterator = self._get_value(frame, op.args[0])
+            try:
+                item = next(iterator)
+                frame.values[op.results[0]] = True
+                frame.values[op.results[1]] = item
+            except StopIteration:
+                frame.values[op.results[0]] = False
+                frame.values[op.results[1]] = None
+            return
+
         if op.kind == OpKind.UNPACK_SEQUENCE:
             if len(op.args) != 1:
                 raise RuntimeError("UNPACK_SEQUENCE expects exactly one input")
@@ -376,6 +392,12 @@ class Interpreter:
             base.extend(iterable)
             self._store_single_result(frame, op, base)
             return
+        if op.kind == OpKind.LIST_APPEND:
+            base = list(self._get_value(frame, op.args[0]))
+            value = self._get_value(frame, op.args[1])
+            base.append(value)
+            self._store_single_result(frame, op, base)
+            return
         if op.kind == OpKind.SET_UPDATE:
             base = set(self._get_value(frame, op.args[0]))
             iterable = self._get_value(frame, op.args[1])
@@ -391,8 +413,6 @@ class Interpreter:
         if op.kind in {
             OpKind.DEL_ATTR,
             OpKind.DEL_ITEM,
-            OpKind.LIST_APPEND,
-            OpKind.ITER_NEXT,
             OpKind.UNARY_OP,
             OpKind.MAKE_FUNCTION,
         }:

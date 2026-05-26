@@ -286,6 +286,19 @@ def lower_block(
                 ))
                 state.stack[-arg] = res
 
+            case "LIST_APPEND":
+                value = state.stack.pop()
+                base = state.stack[-arg]
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.LIST_APPEND,
+                    results = (res,),
+                    args = (base, value),
+                ))
+                state.stack[-arg] = res
+
             case "SET_UPDATE":
                 iterable = state.stack.pop()
                 base = state.stack[-arg]
@@ -311,6 +324,9 @@ def lower_block(
                     args = (base, value),
                 ))
                 state.stack[-arg] = res
+
+            case "SWAP":
+                state.stack[-1], state.stack[-arg] = state.stack[-arg], state.stack[-1]
             
             case "CALL":
                 res = context.take_value_id()
@@ -467,6 +483,11 @@ def lower_block(
             case "LOAD_FAST" | "LOAD_FAST_CHECK":
                 val = state.locals[arg]
                 state.stack.append(val)
+
+            case "LOAD_FAST_AND_CLEAR":
+                val = state.locals[arg]
+                state.stack.append(val)
+                state.locals[arg] = None
 
             case "JUMP_BACKWARD" | "JUMP_FORWARD":
                 terminator = Jump(build_block_target(bytecode.successors[0]))
