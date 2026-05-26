@@ -1,4 +1,5 @@
 import pytest
+import types
 
 from simple_trace.interpreter import Interpreter
 from simple_trace.ir.block import Branch, Jump, Return
@@ -1154,3 +1155,118 @@ def test_lower_and_interpret_binary_slice_reads_subsequence() -> None:
     )
 
     assert _lower_and_run(slice_read, args=([0, 1, 2, 3], 1, 3)) == [1, 2]
+
+
+def test_lower_and_interpret_keyword_call_via_kw_names() -> None:
+    def kw_only(*, x):
+        return x
+
+    def kw_call(f, x):
+        return f(x=x)
+
+    instructions = tuple(dis.get_instructions(kw_call.__code__))
+    assert any(ins.opname == "KW_NAMES" for ins in instructions)
+    assert any(ins.opname == "CALL" for ins in instructions)
+
+    assert _lower_and_run(kw_call, args=(kw_only, 7)) == 7
+
+
+def test_lower_and_interpret_build_const_key_map_returns_dict() -> None:
+    def build_const_key_map(x, y):
+        return {"x": x, "y": y}
+
+    assert any(
+        ins.opname == "BUILD_CONST_KEY_MAP"
+        for ins in dis.get_instructions(build_const_key_map.__code__)
+    )
+
+    assert _lower_and_run(build_const_key_map, args=(1, 2)) == {"x": 1, "y": 2}
+
+
+def test_lower_and_interpret_dict_update_merge_returns_dict() -> None:
+    def dict_update_merge(a, b):
+        return {**a, **b}
+
+    instructions = tuple(dis.get_instructions(dict_update_merge.__code__))
+    assert any(ins.opname == "DICT_UPDATE" for ins in instructions)
+    assert any(ins.opname == "BUILD_MAP" for ins in instructions)
+
+    assert _lower_and_run(dict_update_merge, args=({"a": 1}, {"b": 2})) == {"a": 1, "b": 2}
+
+
+def test_lower_and_interpret_list_append_comprehension_returns_list() -> None:
+    def list_append_comp(xs):
+        return [x for x in xs]
+
+    instructions = tuple(dis.get_instructions(list_append_comp.__code__))
+    assert any(ins.opname == "LIST_APPEND" for ins in instructions)
+    assert any(ins.opname == "FOR_ITER" for ins in instructions)
+
+    assert _lower_and_run(list_append_comp, args=([1, 2, 3],)) == [1, 2, 3]
+
+
+def test_lower_and_interpret_list_extend_unpack_returns_list() -> None:
+    def list_extend_unpack(xs):
+        return [0, *xs]
+
+    instructions = tuple(dis.get_instructions(list_extend_unpack.__code__))
+    assert any(ins.opname == "LIST_EXTEND" for ins in instructions)
+
+    assert _lower_and_run(list_extend_unpack, args=([1, 2],)) == [0, 1, 2]
+
+
+def test_lower_and_interpret_set_add_comprehension_returns_set() -> None:
+    def set_add_comp(xs):
+        return {x for x in xs}
+
+    instructions = tuple(dis.get_instructions(set_add_comp.__code__))
+    assert any(ins.opname == "SET_ADD" for ins in instructions)
+    assert any(ins.opname == "FOR_ITER" for ins in instructions)
+
+    assert _lower_and_run(set_add_comp, args=([1, 2, 2],)) == {1, 2}
+
+
+def test_lower_and_interpret_set_update_unpack_returns_set() -> None:
+    def set_update_unpack(xs):
+        return {0, *xs}
+
+    instructions = tuple(dis.get_instructions(set_update_unpack.__code__))
+    assert any(ins.opname == "SET_UPDATE" for ins in instructions)
+
+    assert _lower_and_run(set_update_unpack, args=([1, 2],)) == {0, 1, 2}
+
+
+def test_lower_and_interpret_unpack_ex_returns_prefix_middle_suffix() -> None:
+    def unpack_ex(seq):
+        a, *mid, b = seq
+        return a, mid, b
+
+    instructions = tuple(dis.get_instructions(unpack_ex.__code__))
+    assert any(ins.opname == "UNPACK_EX" for ins in instructions)
+
+    assert _lower_and_run(unpack_ex, args=([1, 2, 3, 4],)) == (1, [2, 3], 4)
+
+
+def test_lower_and_interpret_closure_make_function_returns_value() -> None:
+    def closure_outer(x):
+        y = 1
+
+        def inner(z):
+            return x + y + z
+
+        return inner(2)
+
+    outer_instructions = tuple(dis.get_instructions(closure_outer.__code__))
+    assert any(ins.opname == "MAKE_FUNCTION" for ins in outer_instructions)
+    assert any(ins.opname == "STORE_DEREF" for ins in outer_instructions)
+
+    inner_code = next(
+        const
+        for const in closure_outer.__code__.co_consts
+        if isinstance(const, types.CodeType)
+    )
+    inner_instructions = tuple(dis.get_instructions(inner_code))
+    assert any(ins.opname == "COPY_FREE_VARS" for ins in inner_instructions)
+    assert any(ins.opname == "LOAD_DEREF" for ins in inner_instructions)
+
+    assert _lower_and_run(closure_outer, args=(3,)) == 6

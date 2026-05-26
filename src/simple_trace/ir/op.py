@@ -114,6 +114,12 @@ class GlobalPayload:
     id: GlobalId
 
 
+@dataclass(frozen=True, slots=True)
+class UnpackExPayload:
+    before: int
+    after: int
+
+
 type Payload = (
     AttrPayload
     | BinaryOpPayload
@@ -121,6 +127,7 @@ type Payload = (
     | ContainsPayload
     | ConstPayload
     | GlobalPayload
+    | UnpackExPayload
 )
 
 

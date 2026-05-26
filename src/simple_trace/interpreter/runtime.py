@@ -27,6 +27,7 @@ from simple_trace.ir.op import (
     GlobalPayload,
     Op,
     OpKind,
+    UnpackExPayload,
 )
 
 
@@ -250,6 +251,37 @@ class Interpreter:
                 frame.values[value_id] = value
             return
 
+        if op.kind == OpKind.UNPACK_EX:
+            if len(op.args) != 1:
+                raise RuntimeError("UNPACK_EX expects exactly one input")
+
+            payload = self._expect_payload(op, UnpackExPayload)
+            seq = tuple(self._get_value(frame, op.args[0]))
+
+            expected_results = payload.before + 1 + payload.after
+            if len(op.results) != expected_results:
+                raise RuntimeError(
+                    f"UNPACK_EX expected {expected_results} results, got {len(op.results)}"
+                )
+
+            if len(seq) < payload.before + payload.after:
+                raise ValueError(
+                    "Cannot unpack sequence: not enough values for UNPACK_EX"
+                )
+
+            prefix = seq[:payload.before]
+            if payload.after:
+                suffix = seq[-payload.after:]
+                middle = list(seq[payload.before:-payload.after])
+            else:
+                suffix = ()
+                middle = list(seq[payload.before:])
+
+            values = (*prefix, middle, *suffix)
+            for value_id, value in zip(op.results, values):
+                frame.values[value_id] = value
+            return
+
         if op.kind == OpKind.MAKE_TUPLE:
             self._store_single_result(frame, op, tuple(self._get_value(frame, arg) for arg in op.args))
             return
@@ -330,7 +362,6 @@ class Interpreter:
             OpKind.SET_ADD,
             OpKind.SET_UPDATE,
             OpKind.DICT_UPDATE,
-            OpKind.UNPACK_EX,
             OpKind.ITER_NEXT,
             OpKind.UNARY_OP,
             OpKind.MAKE_FUNCTION,

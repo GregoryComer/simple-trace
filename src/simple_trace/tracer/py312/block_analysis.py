@@ -208,9 +208,13 @@ def _build_exit_state(
 
     locals = list(state.locals)
     stack = list(state.stack)
+    extended_arg: int = 0
 
     # Simulate the block execution
     for ins in block.instructions:
+        next_extended_arg: int = 0
+        arg = ins.arg | (extended_arg << 8) if ins.arg is not None else None
+
         match ins.opname:
             case "BINARY_OP" | "BINARY_SUBSCR" | "COMPARE_OP" | "CONTAINS_OP" | "IS_OP":
                 stack.pop()
@@ -224,12 +228,12 @@ def _build_exit_state(
                 stack.append(KnownValue(LocalToken(ins.offset)))
             
             case "BUILD_LIST" | "BUILD_TUPLE":
-                for _ in range(ins.arg):
+                for _ in range(arg):
                     stack.pop()
                 stack.append(KnownValue(LocalToken(ins.offset)))
 
             case "BUILD_MAP":
-                for _ in range(ins.arg * 2):
+                for _ in range(arg * 2):
                     stack.pop()
                 stack.append(KnownValue(LocalToken(ins.offset)))
 
@@ -239,7 +243,7 @@ def _build_exit_state(
                 stack.append(KnownValue(LocalToken(ins.offset)))
             
             case "CALL":
-                argc = ins.arg
+                argc = arg
                 for _ in range(argc):
                     stack.pop()
                 stack.pop() # callable
@@ -249,7 +253,7 @@ def _build_exit_state(
                 stack.append(KnownValue(LocalToken(ins.offset)))
 
             case "CALL_FUNCTION_EX":
-                if ins.arg & 1: # Has kwargs flag
+                if arg & 1: # Has kwargs flag
                     stack.pop() # kwargs
                 stack.pop() # args
                 stack.pop() # callable
@@ -259,10 +263,13 @@ def _build_exit_state(
                 stack.append(KnownValue(LocalToken(ins.offset)))
 
             case "DELETE_FAST":
-                locals[ins.arg] = UnboundValue()
+                locals[arg] = UnboundValue()
             
             case "END_FOR":
                 pass
+        
+            case "EXTENDED_ARG":
+                next_extended_arg = arg
             
             case "FOR_ITER":
                 assert ins == block.instructions[-1]
@@ -298,21 +305,21 @@ def _build_exit_state(
             case "LOAD_ATTR":
                 stack.pop()
 
-                if ins.arg & 1: # Self call protocol
+                if arg & 1: # Self call protocol
                     stack.append(KnownValue(NullToken()))
 
                 stack.append(KnownValue(LocalToken(ins.offset)))
 
             case "LOAD_CONST":
-                stack.append(KnownValue(ConstToken(ins.arg)))
+                stack.append(KnownValue(ConstToken(arg)))
         
             case "LOAD_FAST" | "LOAD_FAST_CHECK":
-                stack.append(locals[ins.arg])
+                stack.append(locals[arg])
             
             case "LOAD_GLOBAL":
-                if ins.arg & 1:
+                if arg & 1:
                     stack.append(KnownValue(NullToken()))
-                stack.append(KnownValue(GlobalToken(ins.arg >> 1)))
+                stack.append(KnownValue(GlobalToken(arg >> 1)))
 
             case (
                 "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE" | 
@@ -342,17 +349,27 @@ def _build_exit_state(
                 stack.pop()  # value
 
             case "STORE_FAST":
-                locals[ins.arg] = stack.pop()
+                locals[arg] = stack.pop()
+            
+            case "UNPACK_EX":
+                count_before = arg & 0xff
+                count_after = arg >> 8
+                stack.pop()
+
+                for i in reversed(range(count_before + 1 + count_after)):
+                    stack.append(KnownValue(LocalToken(ins.offset, i)))
             
             case "UNPACK_SEQUENCE":
                 stack.pop()
-                for i in reversed(range(ins.arg)):
+                for i in reversed(range(arg)):
                     stack.append(KnownValue(LocalToken(ins.offset, i)))
 
             case _:
                 raise NotImplementedError(
                     f"Missing exit state handling for {ins.opname}."
                 )
+        
+        extended_arg = next_extended_arg
     
     exit_state = EntryState(
         locals=locals,

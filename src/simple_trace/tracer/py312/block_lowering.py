@@ -3,7 +3,7 @@ import copy
 
 from simple_trace.ir.block import Block, BlockParam, BlockTarget, Branch, Jump, Return, Terminator
 from simple_trace.ir.ir import ConstKind
-from simple_trace.ir.op import AttrPayload, BinaryOpPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, GlobalPayload, Op, OpKind
+from simple_trace.ir.op import AttrPayload, BinaryOpPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, GlobalPayload, Op, OpKind, UnpackExPayload
 from simple_trace.tracer.py312.block_analysis import ConstToken, EntrySlot, EntryState, GlobalToken, KnownValue, SlotKind
 from simple_trace.tracer.py312.bytecode_types import BytecodeBlock
 from simple_trace.tracer.py312.context import LoweringContext
@@ -97,15 +97,19 @@ def lower_block(
             args = _build_block_args(frame_state or state, entry_states[block_id])
         )
     
+    extended_arg: int = 0
     for ins in bytecode.instructions:
+        next_extended_arg: int = 0
+        arg = ins.arg | (extended_arg << 8) if ins.arg is not None else None
+
         match ins.opname:
-     
+
             case "BINARY_OP":
                 rhs = state.stack.pop()
                 lhs = state.stack.pop()
                 res = context.take_value_id()
 
-                is_inplace, op_kind = decode_binary_op_arg(ins.arg)
+                is_inplace, op_kind = decode_binary_op_arg(arg)
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
@@ -154,7 +158,7 @@ def lower_block(
 
             case "BUILD_LIST":
                 res = context.take_value_id()
-                args = tuple(reversed([state.stack.pop() for _ in range(ins.arg)]))
+                args = tuple(reversed([state.stack.pop() for _ in range(arg)]))
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
@@ -166,7 +170,7 @@ def lower_block(
             
             case "BUILD_MAP":
                 res = context.take_value_id()
-                args = tuple(reversed([state.stack.pop() for _ in range(ins.arg * 2)]))
+                args = tuple(reversed([state.stack.pop() for _ in range(arg * 2)]))
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
@@ -191,7 +195,7 @@ def lower_block(
             
             case "BUILD_TUPLE":
                 res = context.take_value_id()
-                args = tuple(reversed([state.stack.pop() for _ in range(ins.arg)]))
+                args = tuple(reversed([state.stack.pop() for _ in range(arg)]))
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
@@ -204,7 +208,7 @@ def lower_block(
             case "CALL":
                 res = context.take_value_id()
 
-                argc = ins.arg
+                argc = arg
                 args = tuple(reversed([state.stack.pop() for _ in range(argc)]))
                 callable = state.stack.pop()
                 self = state.stack.pop()
@@ -224,7 +228,7 @@ def lower_block(
             case "CALL_FUNCTION_EX":
                 res = context.take_value_id()
 
-                kwargs = state.stack.pop() if ins.arg & 1 else None
+                kwargs = state.stack.pop() if arg & 1 else None
                 args = state.stack.pop()
                 callable = state.stack.pop()
                 self = state.stack.pop()
@@ -251,9 +255,9 @@ def lower_block(
                 op_kind: CompareOpKind
                 match ins.opname:
                     case "COMPARE_OP":
-                        op_kind = decode_compare_op_arg(ins.arg)
+                        op_kind = decode_compare_op_arg(arg)
                     case "IS_OP":
-                        op_kind = CompareOpKind.IS if ins.arg == 0 else CompareOpKind.IS_NOT
+                        op_kind = CompareOpKind.IS if arg == 0 else CompareOpKind.IS_NOT
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
@@ -269,7 +273,7 @@ def lower_block(
                 lhs = state.stack.pop()
                 res = context.take_value_id()
 
-                invert = ins.arg != 0
+                invert = arg != 0
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
@@ -282,6 +286,9 @@ def lower_block(
             
             case "END_FOR":
                 pass
+        
+            case "EXTENDED_ARG":
+                next_extended_arg = arg
 
             case "FOR_ITER":
                 iter = state.stack.pop()
@@ -330,7 +337,7 @@ def lower_block(
                     kind = OpKind.CONST,
                     results = (res,),
                     args = (),
-                    payload = ConstPayload(ins.arg)
+                    payload = ConstPayload(arg)
                 ))
                 state.stack.append(res)
             
@@ -338,7 +345,7 @@ def lower_block(
                 res = context.take_value_id()
                 val = state.stack.pop()
 
-                if ins.arg & 1:
+                if arg & 1:
                     state.stack.append(NullValue())
 
                 out_ops.append(Op(
@@ -346,22 +353,22 @@ def lower_block(
                     kind = OpKind.GET_ATTR,
                     results = (res,),
                     args = (val,),
-                    payload = AttrPayload(context.code.co_names[ins.arg >> 1])
+                    payload = AttrPayload(context.code.co_names[arg >> 1])
                 ))
                 state.stack.append(res)
 
             case "LOAD_FAST" | "LOAD_FAST_CHECK":
-                val = state.locals[ins.arg]
+                val = state.locals[arg]
                 state.stack.append(val)
 
             case "JUMP_BACKWARD" | "JUMP_FORWARD":
                 terminator = Jump(build_block_target(bytecode.successors[0]))
             
             case "LOAD_GLOBAL":
-                if ins.arg & 1:
+                if arg & 1:
                     state.stack.append(NullValue())
                 
-                global_id = context.global_map[ins.arg >> 1]
+                global_id = context.global_map[arg >> 1]
 
                 res = context.take_value_id()
                 out_ops.append(Op(
@@ -439,7 +446,7 @@ def lower_block(
                     kind = OpKind.CONST,
                     results = (res,),
                     args = (),
-                    payload = ConstPayload(ins.arg)
+                    payload = ConstPayload(arg)
                 ))
                 terminator = Return(res)
 
@@ -456,7 +463,7 @@ def lower_block(
                     kind = OpKind.SET_ATTR,
                     results = (),
                     args = (obj, value),
-                    payload = AttrPayload(context.code.co_names[ins.arg])
+                    payload = AttrPayload(context.code.co_names[arg])
                 ))
 
             case "STORE_SUBSCR":
@@ -473,11 +480,27 @@ def lower_block(
 
             case "STORE_FAST":
                 val = state.stack.pop()
-                state.locals[ins.arg] = val
+                state.locals[arg] = val
+            
+            case "UNPACK_EX":
+                val = state.stack.pop()
+                
+                count_before = arg & 0xff
+                count_after = arg >> 8
+                results = tuple(context.take_value_id() for _ in range(count_before + 1 + count_after))
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.UNPACK_EX,
+                    results = results,
+                    args = (val,),
+                    payload = UnpackExPayload(before=count_before, after=count_after),
+                ))
+                state.stack.extend(reversed(results))
             
             case "UNPACK_SEQUENCE":
                 val = state.stack.pop()
-                results = tuple(context.take_value_id() for _ in range(ins.arg))
+                results = tuple(context.take_value_id() for _ in range(arg))
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
@@ -489,6 +512,8 @@ def lower_block(
             
             case _:
                 raise NotImplementedError(f"Unsupported bytecode op {ins.opname}")
+        
+        extended_arg = next_extended_arg
     
     # If no explicit terminator op, it implicitly continues to the next block.
     if terminator is None:
