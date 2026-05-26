@@ -247,6 +247,10 @@ def _build_exit_state(
                 stack.pop()  # mapping
                 stack.pop()  # base dict
                 stack.append(KnownValue(LocalToken(ins.offset)))
+
+            case "DICT_UPDATE" | "LIST_EXTEND":
+                stack.pop()  # source mapping / iterable
+                stack[-arg] = KnownValue(LocalToken(ins.offset))
             
             case "CALL":
                 argc = arg

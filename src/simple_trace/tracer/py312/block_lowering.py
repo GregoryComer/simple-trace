@@ -235,6 +235,19 @@ def lower_block(
                     args = (base, mapping),
                 ))
                 state.stack.append(res)
+
+            case "DICT_UPDATE":
+                mapping = state.stack.pop()
+                base = state.stack[-arg]
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.DICT_UPDATE,
+                    results = (res,),
+                    args = (base, mapping),
+                ))
+                state.stack[-arg] = res
             
             case "BUILD_TUPLE":
                 res = context.take_value_id()
@@ -247,6 +260,19 @@ def lower_block(
                     args = args,
                 ))
                 state.stack.append(res)
+
+            case "LIST_EXTEND":
+                iterable = state.stack.pop()
+                base = state.stack[-arg]
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.LIST_EXTEND,
+                    results = (res,),
+                    args = (base, iterable),
+                ))
+                state.stack[-arg] = res
             
             case "CALL":
                 res = context.take_value_id()
