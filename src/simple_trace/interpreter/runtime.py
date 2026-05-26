@@ -20,6 +20,7 @@ from simple_trace.ir.op import (
     AttrPayload,
     BinaryOpKind,
     BinaryOpPayload,
+    CallPayload,
     CompareOpKind,
     CompareOpPayload,
     ConstPayload,
@@ -321,8 +322,17 @@ class Interpreter:
             return
 
         if op.kind == OpKind.CALL:
+            payload = self._expect_payload(op, CallPayload) if op.payload is not None else CallPayload()
             callee, argv = self._resolve_call(frame, op)
-            self._store_single_result(frame, op, callee(*argv))
+            kw_count = len(payload.kw_names)
+            if kw_count > len(argv):
+                raise RuntimeError(
+                    f"CALL keyword payload has {kw_count} names for only {len(argv)} values"
+                )
+            positional = argv[:-kw_count] if kw_count else argv
+            keyword_vals = argv[-kw_count:] if kw_count else ()
+            kwargs = dict(zip(payload.kw_names, keyword_vals))
+            self._store_single_result(frame, op, callee(*positional, **kwargs))
             return
         if op.kind == OpKind.CALL_EX:
             callee, args_pack, kwargs_map = self._resolve_call_ex(frame, op)

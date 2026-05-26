@@ -252,6 +252,9 @@ def _build_exit_state(
                     raise NotImplementedError("TODO")
                 stack.append(KnownValue(LocalToken(ins.offset)))
 
+            case "KW_NAMES":
+                pass
+
             case "CALL_FUNCTION_EX":
                 if arg & 1: # Has kwargs flag
                     stack.pop() # kwargs

@@ -105,6 +105,11 @@ class ContainsPayload:
 
 
 @dataclass(frozen=True, slots=True)
+class CallPayload:
+    kw_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
 class ConstPayload:
     id: ConstId
 
@@ -123,6 +128,7 @@ class UnpackExPayload:
 type Payload = (
     AttrPayload
     | BinaryOpPayload
+    | CallPayload
     | CompareOpPayload
     | ContainsPayload
     | ConstPayload

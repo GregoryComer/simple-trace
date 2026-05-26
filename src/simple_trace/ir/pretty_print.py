@@ -6,7 +6,7 @@ from typing import Iterable
 from .block import Block, BlockParam, BlockTarget, Branch, Jump, Return, Terminator, Trap
 from .ids import BlockId, ConstId, ValueId
 from .ir import Constant, FunctionFlags, FunctionParam, TracedFunction, TracedProgram
-from .op import BinaryOpKind, BinaryOpPayload, ConstPayload, ContainsPayload, Op
+from .op import BinaryOpKind, BinaryOpPayload, CallPayload, ConstPayload, ContainsPayload, Op
 from .provenance import SourcePosition, SourceRange
 
 
@@ -166,6 +166,10 @@ def _format_payload(payload: object, ctx: _FormatContext) -> str:
     match payload:
         case BinaryOpPayload(op=op):
             return f"[{op.name.lower()}]"
+        case CallPayload(kw_names=kw_names):
+            if not kw_names:
+                return ""
+            return f"[kw={','.join(kw_names)}]"
         case ContainsPayload(invert=invert):
             return "[not_in]" if invert else "[in]"
         case ConstPayload(id=const_id):

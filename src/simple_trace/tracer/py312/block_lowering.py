@@ -3,7 +3,7 @@ import copy
 
 from simple_trace.ir.block import Block, BlockParam, BlockTarget, Branch, Jump, Return, Terminator
 from simple_trace.ir.ir import ConstKind
-from simple_trace.ir.op import AttrPayload, BinaryOpPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, GlobalPayload, Op, OpKind, UnpackExPayload
+from simple_trace.ir.op import AttrPayload, BinaryOpPayload, CallPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, GlobalPayload, Op, OpKind, UnpackExPayload
 from simple_trace.tracer.py312.block_analysis import ConstToken, EntrySlot, EntryState, GlobalToken, KnownValue, SlotKind
 from simple_trace.tracer.py312.bytecode_types import BytecodeBlock
 from simple_trace.tracer.py312.context import LoweringContext
@@ -73,6 +73,7 @@ def lower_block(
     params: list[BlockParam] = []
     out_ops: list[Op] = []
     terminator: Terminator | None = None
+    pending_kw_names: tuple[str, ...] = ()
 
     # Allocate block param values and bind to state slots.
     for slot in entry_state.param_bindings:
@@ -222,7 +223,9 @@ def lower_block(
                     kind = OpKind.CALL,
                     results = (res,),
                     args = (callable, *args),
+                    payload = CallPayload(pending_kw_names),
                 ))
+                pending_kw_names = ()
                 state.stack.append(res)
 
             case "CALL_FUNCTION_EX":
@@ -246,6 +249,12 @@ def lower_block(
                     args = op_args,
                 ))
                 state.stack.append(res)
+
+            case "KW_NAMES":
+                kw_names = context.code.co_consts[arg]
+                if not isinstance(kw_names, tuple) or not all(isinstance(name, str) for name in kw_names):
+                    raise TypeError("KW_NAMES expects a tuple of strings")
+                pending_kw_names = kw_names
 
             case "COMPARE_OP" | "IS_OP":
                 rhs = state.stack.pop()
