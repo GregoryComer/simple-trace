@@ -237,6 +237,12 @@ def _build_exit_state(
                     stack.pop()
                 stack.append(KnownValue(LocalToken(ins.offset)))
 
+            case "BUILD_CONST_KEY_MAP":
+                stack.pop()  # keys tuple
+                for _ in range(arg):
+                    stack.pop()  # values
+                stack.append(KnownValue(LocalToken(ins.offset)))
+
             case "DICT_MERGE":
                 stack.pop()  # mapping
                 stack.pop()  # base dict

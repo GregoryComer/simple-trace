@@ -97,6 +97,18 @@ def lower_block(
             block = block_id,
             args = _build_block_args(frame_state or state, entry_states[block_id])
         )
+
+    def emit_const(const_id: ConstId) -> ValueId:
+        val_id = context.take_value_id()
+        out_ops.append(Op(
+            id=context.take_op_id(),
+            kind=OpKind.CONST,
+            args=(),
+            results=(val_id,),
+            payload=ConstPayload(const_id)
+        ))
+        context.const_value_map[val_id] = const_id
+        return val_id
     
     extended_arg: int = 0
     for ins in bytecode.instructions:
@@ -178,6 +190,36 @@ def lower_block(
                     kind = OpKind.MAKE_DICT,
                     results = (res,),
                     args = args,
+                ))
+                state.stack.append(res)
+
+            case "BUILD_CONST_KEY_MAP":
+                keys_val = state.stack.pop()
+                try:
+                    keys_const_id = context.const_value_map[keys_val]
+                except KeyError as exc:
+                    raise NotImplementedError("BUILD_CONST_KEY_MAP requires a known constant keys tuple") from exc
+
+                keys_const = context.consts[keys_const_id].value
+                if not isinstance(keys_const, tuple):
+                    raise TypeError("BUILD_CONST_KEY_MAP requires a tuple constant for keys")
+                if len(keys_const) != arg:
+                    raise ValueError("BUILD_CONST_KEY_MAP key tuple length must match opcode arg")
+
+                values = list(reversed([state.stack.pop() for _ in range(arg)]))
+                dict_args: list[ValueId] = []
+
+                for key, value in zip(keys_const, values):
+                    key_const_id = context.get_or_add_constant(ConstKind.from_object(key), key)
+                    key_val = emit_const(key_const_id)
+                    dict_args.extend((key_val, value))
+
+                res = context.take_value_id()
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.MAKE_DICT,
+                    results = (res,),
+                    args = tuple(dict_args),
                 ))
                 state.stack.append(res)
 
@@ -339,15 +381,7 @@ def lower_block(
                 state.stack.append(res)
 
             case "LOAD_CONST":
-                res = context.take_value_id()
-
-                out_ops.append(Op(
-                    id = context.take_op_id(),
-                    kind = OpKind.CONST,
-                    results = (res,),
-                    args = (),
-                    payload = ConstPayload(arg)
-                ))
+                res = emit_const(arg)
                 state.stack.append(res)
             
             case "LOAD_ATTR":
@@ -418,6 +452,7 @@ def lower_block(
                             args = (),
                             payload = ConstPayload(none_const)
                         ))
+                        context.const_value_map[none_val] = none_const
 
                         out_ops.append(Op(
                             id = context.take_op_id(),
@@ -448,15 +483,7 @@ def lower_block(
                 pass
             
             case "RETURN_CONST":
-                res = context.take_value_id()
-
-                out_ops.append(Op(
-                    id = context.take_op_id(),
-                    kind = OpKind.CONST,
-                    results = (res,),
-                    args = (),
-                    payload = ConstPayload(arg)
-                ))
+                res = emit_const(arg)
                 terminator = Return(res)
 
             case "RETURN_VALUE":
@@ -578,6 +605,7 @@ def _materialize_consts_and_globals(
             results=(val_id,),
             payload=ConstPayload(const_id)
         ))
+        context.const_value_map[val_id] = const_id
         return val_id
 
     def emit_global(global_slot: int) -> ValueId:

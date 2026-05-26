@@ -12,6 +12,7 @@ class LoweringContext:
     code: types.CodeType
     func: BytecodeFunction
     consts: list[Constant] = field(default_factory=list)
+    const_value_map: dict[ValueId, ConstId] = field(default_factory=dict)
     globals: tuple[Global, ...] = ()
     global_map: dict[int, GlobalId] = field(default_factory=dict)
 
