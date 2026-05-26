@@ -175,6 +175,19 @@ def lower_block(
                     args = args,
                 ))
                 state.stack.append(res)
+
+            case "DICT_MERGE":
+                mapping = state.stack.pop()
+                base = state.stack.pop()
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.DICT_MERGE,
+                    results = (res,),
+                    args = (base, mapping),
+                ))
+                state.stack.append(res)
             
             case "BUILD_TUPLE":
                 res = context.take_value_id()
@@ -205,6 +218,28 @@ def lower_block(
                     kind = OpKind.CALL,
                     results = (res,),
                     args = (callable, *args),
+                ))
+                state.stack.append(res)
+
+            case "CALL_FUNCTION_EX":
+                res = context.take_value_id()
+
+                kwargs = state.stack.pop() if ins.arg & 1 else None
+                args = state.stack.pop()
+                callable = state.stack.pop()
+                self = state.stack.pop()
+
+                # We don't use fast call convention in our stack lowering model.
+                if self != NullValue():
+                    raise NotImplementedError() 
+                
+                op_args = (callable, args) if kwargs is None else (callable, args, kwargs)
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.CALL_EX,
+                    results = (res,),
+                    args = op_args,
                 ))
                 state.stack.append(res)
 
@@ -389,6 +424,9 @@ def lower_block(
                     true_target = true_target,
                     false_target = false_target,
                 )
+
+            case "PUSH_NULL":
+                state.stack.append(NullValue())
 
             case "RESUME":
                 pass

@@ -232,11 +232,26 @@ def _build_exit_state(
                 for _ in range(ins.arg * 2):
                     stack.pop()
                 stack.append(KnownValue(LocalToken(ins.offset)))
+
+            case "DICT_MERGE":
+                stack.pop()  # mapping
+                stack.pop()  # base dict
+                stack.append(KnownValue(LocalToken(ins.offset)))
             
             case "CALL":
                 argc = ins.arg
                 for _ in range(argc):
                     stack.pop()
+                stack.pop() # callable
+                self = stack.pop() # self or null
+                if self != KnownValue(NullToken()):
+                    raise NotImplementedError("TODO")
+                stack.append(KnownValue(LocalToken(ins.offset)))
+
+            case "CALL_FUNCTION_EX":
+                if ins.arg & 1: # Has kwargs flag
+                    stack.pop() # kwargs
+                stack.pop() # args
                 stack.pop() # callable
                 self = stack.pop() # self or null
                 if self != KnownValue(NullToken()):
@@ -304,6 +319,9 @@ def _build_exit_state(
                 "POP_JUMP_IF_NONE" | "POP_JUMP_IF_NOT_NONE"
             ):
                 stack.pop()
+
+            case "PUSH_NULL":
+                stack.append(KnownValue(NullToken()))
 
             case "RESUME":
                 pass

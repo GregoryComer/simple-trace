@@ -293,7 +293,9 @@ class Interpreter:
             self._store_single_result(frame, op, callee(*argv))
             return
         if op.kind == OpKind.CALL_EX:
-            raise NotImplementedError("CALL_EX interpretation is not supported yet")
+            callee, args_pack, kwargs_map = self._resolve_call_ex(frame, op)
+            self._store_single_result(frame, op, callee(*args_pack, **kwargs_map))
+            return
         if op.kind == OpKind.CALL_EXTERN:
             raise NotImplementedError("CALL_EXTERN interpretation is not supported yet")
         if op.kind == OpKind.GET_ATTR:
@@ -313,6 +315,13 @@ class Interpreter:
             value = self._get_value(frame, op.args[2])
             container[key] = value
             return
+        if op.kind == OpKind.DICT_MERGE:
+            base = dict(self._get_value(frame, op.args[0]))
+            mapping = self._get_value(frame, op.args[1])
+            for k, v in mapping.items():
+                base[k] = v
+            self._store_single_result(frame, op, base)
+            return
         if op.kind in {
             OpKind.DEL_ATTR,
             OpKind.DEL_ITEM,
@@ -321,7 +330,6 @@ class Interpreter:
             OpKind.SET_ADD,
             OpKind.SET_UPDATE,
             OpKind.DICT_UPDATE,
-            OpKind.DICT_MERGE,
             OpKind.UNPACK_EX,
             OpKind.ITER_NEXT,
             OpKind.UNARY_OP,
@@ -350,6 +358,26 @@ class Interpreter:
             argv = tuple(self._get_value(frame, arg) for arg in op.args[1:])
 
         return callee, argv
+
+    def _resolve_call_ex(self, frame: _Frame, op: Op) -> tuple[Any, tuple[Any, ...], dict[str, Any]]:
+        if len(op.args) not in (2, 3):
+            raise RuntimeError(
+                f"CALL_EX expected 2 or 3 operands, got {len(op.args)}"
+            )
+
+        callee = self._get_value(frame, op.args[0])
+        args_pack = self._get_value(frame, op.args[1])
+        if not isinstance(args_pack, tuple):
+            args_pack = tuple(args_pack)
+
+        kwargs_map: dict[str, Any]
+        if len(op.args) == 3:
+            raw_kwargs = self._get_value(frame, op.args[2])
+            kwargs_map = dict(raw_kwargs)
+        else:
+            kwargs_map = {}
+
+        return callee, args_pack, kwargs_map
 
     def _expect_payload(self, op: Op, ty: type[Any]) -> Any:
         if not isinstance(op.payload, ty):

@@ -1034,6 +1034,76 @@ def test_lower_and_interpret_call_function_ex_splat_args() -> None:
     assert _lower_and_run(call_splat, args=(add2, (1, 2))) == 3
 
 
+def test_lower_and_interpret_call_function_ex_splat_kwargs() -> None:
+    def add_kw(a, *, b):
+        return a + b
+
+    def call_splat_kwargs(f, args, kwargs):
+        return f(*args, **kwargs)
+
+    assert any(
+        ins.opname == "CALL_FUNCTION_EX" and ins.arg == 1
+        for ins in dis.get_instructions(call_splat_kwargs.__code__)
+    )
+
+    assert _lower_and_run(call_splat_kwargs, args=(add_kw, (1,), {"b": 2})) == 3
+
+
+def test_lower_and_interpret_call_function_ex_kwargs_only() -> None:
+    def add_kw(a, *, b):
+        return a + b
+
+    def call_kwargs_only(f, kwargs):
+        return f(**kwargs)
+
+    assert any(
+        ins.opname == "CALL_FUNCTION_EX" and ins.arg == 1
+        for ins in dis.get_instructions(call_kwargs_only.__code__)
+    )
+
+    assert _lower_and_run(call_kwargs_only, args=(add_kw, {"a": 1, "b": 2})) == 3
+
+
+def test_lower_and_interpret_dict_merge_for_kwargs_only_call() -> None:
+    def add_kw(a, *, b):
+        return a + b
+
+    def call_kwargs_only(f, kwargs):
+        return f(**kwargs)
+
+    instructions = tuple(dis.get_instructions(call_kwargs_only.__code__))
+    assert any(
+        ins.opname == "DICT_MERGE"
+        for ins in instructions
+    )
+    assert any(
+        ins.opname == "CALL_FUNCTION_EX" and ins.arg == 1
+        for ins in instructions
+    )
+
+    assert _lower_and_run(call_kwargs_only, args=(add_kw, {"a": 1, "b": 2})) == 3
+
+
+def test_lower_and_interpret_dict_merge_for_args_and_kwargs_call() -> None:
+    def add_kw(a, *, b):
+        return a + b
+
+    def call_splat_kwargs(f, args, kwargs):
+        return f(*args, **kwargs)
+
+    instructions = tuple(dis.get_instructions(call_splat_kwargs.__code__))
+    assert any(
+        ins.opname == "DICT_MERGE"
+        for ins in instructions
+    )
+    assert any(
+        ins.opname == "CALL_FUNCTION_EX" and ins.arg == 1
+        for ins in instructions
+    )
+
+    assert _lower_and_run(call_splat_kwargs, args=(add_kw, (1,), {"b": 2})) == 3
+
+
 def test_lower_and_interpret_is_op_identity_compare() -> None:
     def is_same(x, y):
         return x is y

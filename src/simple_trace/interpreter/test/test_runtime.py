@@ -1,6 +1,9 @@
 from simple_trace.interpreter import Interpreter
+from simple_trace.ir.block import Block, Return
+from simple_trace.ir.ids import BlockId, FuncId, OpId, ValueId
 from simple_trace.ir import format_function
-from simple_trace.ir.ir import TracedProgram
+from simple_trace.ir.ir import FunctionParam, ParameterKind, TracedFunction, TracedProgram
+from simple_trace.ir.op import Op, OpKind
 from simple_trace.tracer.py312.lower import lower
 
 
@@ -138,3 +141,84 @@ def test_interpreter_runs_unpack_sequence_sum() -> None:
     interp = Interpreter(_single_function_program(traced))
 
     assert interp.run_entry(((2, 3),)) == 5
+
+
+def test_interpreter_runs_call_ex_with_star_args() -> None:
+    callee = ValueId(0)
+    args_pack = ValueId(1)
+    result = ValueId(2)
+
+    func = TracedFunction(
+        id=FuncId(0),
+        qualname="call_ex_star_args",
+        filename=None,
+        firstlineno=None,
+        entry_block=BlockId(0),
+        params=(
+            FunctionParam(callee, "callee", ParameterKind.POSITIONAL_ONLY),
+            FunctionParam(args_pack, "args_pack", ParameterKind.POSITIONAL_ONLY),
+        ),
+        blocks=(
+            Block(
+                id=BlockId(0),
+                params=(),
+                ops=(
+                    Op(
+                        id=OpId(0),
+                        kind=OpKind.CALL_EX,
+                        results=(result,),
+                        args=(callee, args_pack),
+                    ),
+                ),
+                terminator=Return(result),
+                source_range=None,
+            ),
+        ),
+    )
+
+    interp = Interpreter(_single_function_program(func))
+
+    assert interp.run_entry((lambda x, y: x + y, (2, 3))) == 5
+
+
+def test_interpreter_runs_call_ex_with_star_args_and_kwargs() -> None:
+    callee = ValueId(0)
+    args_pack = ValueId(1)
+    kwargs_pack = ValueId(2)
+    result = ValueId(3)
+
+    func = TracedFunction(
+        id=FuncId(0),
+        qualname="call_ex_star_args_kwargs",
+        filename=None,
+        firstlineno=None,
+        entry_block=BlockId(0),
+        params=(
+            FunctionParam(callee, "callee", ParameterKind.POSITIONAL_ONLY),
+            FunctionParam(args_pack, "args_pack", ParameterKind.POSITIONAL_ONLY),
+            FunctionParam(kwargs_pack, "kwargs_pack", ParameterKind.POSITIONAL_ONLY),
+        ),
+        blocks=(
+            Block(
+                id=BlockId(0),
+                params=(),
+                ops=(
+                    Op(
+                        id=OpId(0),
+                        kind=OpKind.CALL_EX,
+                        results=(result,),
+                        args=(callee, args_pack, kwargs_pack),
+                    ),
+                ),
+                terminator=Return(result),
+                source_range=None,
+            ),
+        ),
+    )
+
+    interp = Interpreter(_single_function_program(func))
+
+    def combine(x, y, *, scale=1):
+        return (x + y) * scale
+
+    assert interp.run_entry((combine, (2, 3), {"scale": 4})) == 20
