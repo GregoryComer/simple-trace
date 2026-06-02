@@ -6,13 +6,42 @@ from simple_trace.ir.ids import ConstId, GlobalId, OpId, ValueId
 from simple_trace.ir.ir import ConstKind, Constant, Global
 from simple_trace.tracer.py312.bytecode_types import BytecodeFunction
 
+
+# ------ Locals plus layout -------
+# Represents how the CPython f_localsplus array is laid out. We need to map
+# flat indices into this array into our locals and cells arrays.
+
+
+@dataclass(frozen=True, slots=True)
+class LocalSlotRef:
+    index: int
+
+@dataclass(frozen=True, slots=True)
+class CellSlotRef:
+    index: int
+
+# Represents how a single slot in the CPython localsplus space
+# maps into our discrete locals and cell arrays.
+LocalsPlusRef = LocalSlotRef | CellSlotRef
+
+@dataclass(frozen=True, slots=True)
+class LocalsPlusLayout:
+    map: tuple[LocalsPlusRef, ...] # Flat index to our locals/cell arrays
+    num_locals: int # Number of non-cell locals
+    num_cells: int # Number of cells (including freevars)
+    freevar_cells: tuple[int, ...] # Cell indices for freevars
+    params_to_cells: dict[str, int] # Cell indices for cells initialized from params
+
+
 @dataclass(slots=True)
 class LoweringContext:
 
     code: types.CodeType
     func: BytecodeFunction
+
     consts: list[Constant] = field(default_factory=list)
     const_value_map: dict[ValueId, ConstId] = field(default_factory=dict)
+    localsplus_layout: LocalsPlusLayout | None = None
     globals: tuple[Global, ...] = ()
     global_map: dict[int, GlobalId] = field(default_factory=dict)
 

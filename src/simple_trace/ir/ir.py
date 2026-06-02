@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import IntFlag, StrEnum
 import types
-from typing import Any
+from typing import Any, Literal
 
 from .block import Block
 from .ids import BlockId, ConstId, FuncId, GlobalId, ValueId
@@ -28,7 +28,9 @@ class FunctionParam:
     id: ValueId
     name: str
     kind: ParameterKind
+    cell_slot: int | None = None
     type: IRType = IRType.UNKNOWN
+
 
 class ConstKind(StrEnum):
     NONE = "none"
@@ -44,6 +46,7 @@ class ConstKind(StrEnum):
     FROZENSET = "frozenset"
 
     CODE = "code"
+    FUNC_ID = "func_id"
 
     @staticmethod
     def from_object(obj: Any) -> "ConstKind":
@@ -94,6 +97,12 @@ class Global:
 
 
 @dataclass(frozen=True, slots=True)
+class CellInit:
+    kind: Literal["from_param", "unbound"]
+    param_index: int | None = None
+
+
+@dataclass(slots=True)
 class TracedFunction:
     """ Represents a traced python function. """
     id: FuncId
@@ -115,4 +124,4 @@ class TracedFunction:
 class TracedProgram:
     """ Top-level type for a traced program. """
     entry_function: FuncId
-    functions: tuple[TracedFunction, ...]
+    functions: dict[FuncId, TracedFunction]

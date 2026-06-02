@@ -33,7 +33,7 @@ def format_program(
     options: PrettyPrintOptions | None = None,
 ) -> str:
     opts = options or PrettyPrintOptions()
-    funcs = tuple(prog.functions)
+    funcs = tuple(prog.functions.values())
     return "\n\n".join(format_function(func, options=opts) for func in funcs)
 
 

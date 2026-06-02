@@ -10,7 +10,8 @@ def test_format_function_from_current_lowering() -> None:
     def forward(x):
         return x + x
 
-    func = lower(forward.__code__)
+    program = lower(forward.__code__)
+    func = program.functions[program.entry_function]
 
     assert format_function(func) == "\n".join(
         (

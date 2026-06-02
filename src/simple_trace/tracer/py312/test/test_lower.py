@@ -27,6 +27,11 @@ def _builtins_dict(fn):
 
 
 def _lower(fn):
+    program = _lower_program(fn)
+    return program.functions[program.entry_function]
+
+
+def _lower_program(fn):
     return lower(
         fn.__code__,
         live_globals=fn.__globals__,
@@ -35,11 +40,7 @@ def _lower(fn):
 
 
 def _lower_and_run(fn, args=(), kwargs=None):
-    func = _lower(fn)
-    program = TracedProgram(
-        entry_function=func.id,
-        functions=(func,),
-    )
+    program = _lower_program(fn)
     interp = Interpreter(
         program,
         globals_env=fn.__globals__,
@@ -523,7 +524,7 @@ def test_lower_and_interpret_builtin_call_returns_result() -> None:
     func = _lower(call_helper)
     program = TracedProgram(
         entry_function=func.id,
-        functions=(func,),
+        functions={func.id: func},
     )
     interp = Interpreter(program)
 
@@ -573,7 +574,7 @@ def test_lower_and_interpret_plain_attribute_read_returns_result() -> None:
     func = _lower(read_attr)
     program = TracedProgram(
         entry_function=func.id,
-        functions=(func,),
+        functions={func.id: func},
     )
     interp = Interpreter(program)
 
@@ -623,7 +624,7 @@ def test_lower_and_interpret_fast_self_method_call_returns_result() -> None:
     func = _lower(call_method)
     program = TracedProgram(
         entry_function=func.id,
-        functions=(func,),
+        functions={func.id: func},
     )
     interp = Interpreter(program)
 
@@ -1270,3 +1271,55 @@ def test_lower_and_interpret_closure_make_function_returns_value() -> None:
     assert any(ins.opname == "LOAD_DEREF" for ins in inner_instructions)
 
     assert _lower_and_run(closure_outer, args=(3,)) == 6
+
+
+def test_lower_and_interpret_closure_captures_varargs() -> None:
+    def closure_outer(*args):
+        def inner():
+            return args[0]
+
+        return inner()
+
+    assert "args" in closure_outer.__code__.co_cellvars
+
+    assert _lower_and_run(closure_outer, args=(3,)) == 3
+
+
+def test_lower_and_interpret_closure_captures_varkwargs() -> None:
+    def closure_outer(**kwargs):
+        def inner():
+            return kwargs["x"]
+
+        return inner()
+
+    assert "kwargs" in closure_outer.__code__.co_cellvars
+
+    assert _lower_and_run(closure_outer, kwargs={"x": 3}) == 3
+
+
+def test_lower_and_interpret_dict_comprehension() -> None:
+    def dict_comp(vals):
+        return {
+            x + "a" : len(x) for x in vals
+        }
+
+    test_input: list[str] = ["a", "b", "cd"]
+    assert _lower_and_run(dict_comp, args=(test_input,)) == {
+        "aa": 1,
+        "ba": 1,
+        "cda": 2,
+    }
+
+def test_lower_and_interpret_nested_closure() -> None:
+    def func_w_nested_closure(x: int, **kwargs):
+        y = x + 1
+        def inner1(a):
+            z = kwargs["a"]
+            def inner2():
+                return x + y + z + kwargs["b"]
+            return inner2() + a
+        return inner1(3)
+
+    test_kwargs = { "a": 2, "b": 3 }
+    assert _lower_and_run(func_w_nested_closure, args=(5,), kwargs=test_kwargs) == 19
+    

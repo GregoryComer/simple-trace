@@ -1,7 +1,6 @@
 from simple_trace.interpreter import Interpreter
 from simple_trace.ir.block import Block, Return
 from simple_trace.ir.ids import BlockId, FuncId, OpId, ValueId
-from simple_trace.ir import format_function
 from simple_trace.ir.ir import FunctionParam, ParameterKind, TracedFunction, TracedProgram
 from simple_trace.ir.op import Op, OpKind
 from simple_trace.tracer.py312.lower import lower
@@ -22,22 +21,15 @@ def _lower(fn):
     )
 
 
-def _single_function_program(func) -> TracedProgram:
-    return TracedProgram(
-        entry_function=func.id,
-        functions=(func,),
-    )
-
-
 def test_interpreter_runs_branchless_add() -> None:
     def forward(x):
         return x + x
 
     traced = _lower(forward)
-    interp = Interpreter(_single_function_program(traced))
+    interp = Interpreter(traced)
 
     assert interp.run_entry((3,)) == 6
-    assert interp.run_method(traced.qualname, (5,)) == 10
+    assert interp.run_method(traced.functions[traced.entry_function].qualname, (5,)) == 10
 
 
 def test_interpreter_runs_simple_branch() -> None:
@@ -47,7 +39,7 @@ def test_interpreter_runs_simple_branch() -> None:
         return 2
 
     traced = _lower(choose_const)
-    interp = Interpreter(_single_function_program(traced))
+    interp = Interpreter(traced)
 
     assert interp.run_entry((True,)) == 1
     assert interp.run_entry((False,)) == 2
@@ -63,7 +55,7 @@ def test_interpreter_runs_while_accumulator() -> None:
         return total
 
     traced = _lower(accumulate)
-    interp = Interpreter(_single_function_program(traced))
+    interp = Interpreter(traced)
 
     assert interp.run_entry((0,)) == 0
     assert interp.run_entry((1,)) == 0
@@ -75,7 +67,7 @@ def test_interpreter_binds_varargs_and_kwargs() -> None:
         return b
 
     traced = _lower(signature)
-    interp = Interpreter(_single_function_program(traced))
+    interp = Interpreter(traced)
 
     assert interp.run_entry((1, 2, 3, 4), {"c": 5, "extra": 9}) == 2
 
@@ -86,10 +78,8 @@ def test_interpreter_distinguishes_none_checks_from_truthiness() -> None:
             return x
         return 0
 
-    func = _lower(maybe_value)
-    print(format_function(func))
-    program = TracedProgram(entry_function=func.id, functions=(func,))
-    interp = Interpreter(program, globals_env=globals(), builtins_env=_builtins_dict(maybe_value))
+    traced = _lower(maybe_value)
+    interp = Interpreter(traced, globals_env=globals(), builtins_env=_builtins_dict(maybe_value))
 
     assert interp.run_entry(args=(0,), kwargs={}) == 0
     assert interp.run_entry(args=(False,), kwargs={}) is False
@@ -103,9 +93,8 @@ def test_interpreter_is_not_none_guard_has_correct_branch_polarity() -> None:
         return 2
 
     traced = _lower(maybe_flag)
-    print(format_function(traced))
     interp = Interpreter(
-        _single_function_program(traced),
+        traced,
         globals_env=maybe_flag.__globals__,
         builtins_env=_builtins_dict(maybe_flag),
     )
@@ -124,7 +113,7 @@ def test_interpreter_reads_frozen_global_binding() -> None:
 
     traced = _lower(read_global)
     interp = Interpreter(
-        _single_function_program(traced),
+        traced,
         globals_env=read_global.__globals__,
         builtins_env=_builtins_dict(read_global),
     )
@@ -138,7 +127,7 @@ def test_interpreter_runs_unpack_sequence_sum() -> None:
         return a + b
 
     traced = _lower(unpack_sum)
-    interp = Interpreter(_single_function_program(traced))
+    interp = Interpreter(traced)
 
     assert interp.run_entry(((2, 3),)) == 5
 
@@ -175,8 +164,12 @@ def test_interpreter_runs_call_ex_with_star_args() -> None:
             ),
         ),
     )
+    
+    program = TracedProgram(
+        entry_function = func.id,
+        functions = { func.id: func },)
 
-    interp = Interpreter(_single_function_program(func))
+    interp = Interpreter(program)
 
     assert interp.run_entry((lambda x, y: x + y, (2, 3))) == 5
 
@@ -216,7 +209,12 @@ def test_interpreter_runs_call_ex_with_star_args_and_kwargs() -> None:
         ),
     )
 
-    interp = Interpreter(_single_function_program(func))
+    program = TracedProgram(
+        entry_function = func.id,
+        functions = {func.id: func},
+    )
+
+    interp = Interpreter(program)
 
     def combine(x, y, *, scale=1):
         return (x + y) * scale

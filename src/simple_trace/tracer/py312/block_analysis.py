@@ -1,10 +1,11 @@
 import copy
+import inspect
 from enum import IntEnum
 from dataclasses import dataclass
 
 from simple_trace.ir.ids import BlockId
 from simple_trace.ir.ir import FunctionParam
-from simple_trace.tracer.py312.context import LoweringContext
+from simple_trace.tracer.py312.context import CellSlotRef, LocalSlotRef, LocalsPlusLayout, LocalsPlusRef, LoweringContext
 from simple_trace.tracer.py312.bytecode_types import BytecodeBlock
 from simple_trace.tracer.py312.liveness import find_live_in_locals
 
@@ -82,8 +83,7 @@ def merge_provenance(a: ValueProvenance, b: ValueProvenance) -> ValueProvenance:
         case (KnownValue(NullToken()), _) | (_, KnownValue(NullToken())):
             raise NotImplementedError("Can't merge null sentinels.")
         case _:
-            return MergedValue()
-        
+            return MergedValue() 
 
 class SlotKind(IntEnum):
     """ Represents the type of a value slot. """
@@ -130,7 +130,10 @@ def find_entry_states(
     context: LoweringContext,
     params: list[FunctionParam]
 ) -> list[EntryState]:
-    """ Determine which locals are bound and the stack depth in each block. """
+    """ 
+    Determine which locals are bound and the stack depth in each block and
+    build the localsplus mapping.
+    """
     code = context.code
     bytecode = context.func
 
@@ -143,14 +146,19 @@ def find_entry_states(
     )
 
     entry_states: dict[BlockId, EntryState] = { 0: initial_state }
+    localsplus_map: dict[int, LocalSlotRef] = {}
     worklist: list[BlockId] = [0]
+
+    # Initialize slots [0, nlocals) in localsplus to point to the locals array.
+    for i in range(code.co_nlocals):
+        localsplus_map[i] = LocalSlotRef(i)
 
     # Build and merge entry states.
     while worklist:
         block_id = worklist.pop()
         block = bytecode.blocks[block_id]
         in_state = entry_states[block_id]
-        out_states = _build_exit_state(block, in_state)
+        out_states = _build_exit_state(block, in_state, localsplus_map, context)
 
         for i, successor_id in enumerate(block.successors):
             prev_entry_state = entry_states.get(successor_id, None)
@@ -199,6 +207,8 @@ def _build_block_param_bindings(state: EntryState, live_locals: set[int]):
 def _build_exit_state(
     block: BytecodeBlock,
     state: EntryState,
+    localsplus_map: dict[int, LocalsPlusRef],
+    context: LoweringContext,
 ) -> list[EntryState]:
     """
     Determine the local and stack state at frame exit, given the state
@@ -220,6 +230,9 @@ def _build_exit_state(
                 stack.pop()
                 stack.pop()
                 stack.append(KnownValue(LocalToken(ins.offset)))
+
+            case "COPY_FREE_VARS":
+                pass
             
             case "BINARY_SLICE":
                 stack.pop()
@@ -243,22 +256,6 @@ def _build_exit_state(
                     stack.pop()  # values
                 stack.append(KnownValue(LocalToken(ins.offset)))
 
-            case "DICT_MERGE":
-                stack.pop()  # mapping
-                stack.pop()  # base dict
-                stack.append(KnownValue(LocalToken(ins.offset)))
-
-            case "DICT_UPDATE" | "LIST_EXTEND" | "SET_UPDATE":
-                stack.pop()  # source mapping / iterable
-                stack[-arg] = KnownValue(LocalToken(ins.offset))
-
-            case "LIST_APPEND" | "SET_ADD":
-                stack.pop()  # value
-                stack[-arg] = KnownValue(LocalToken(ins.offset))
-
-            case "SWAP":
-                stack[-1], stack[-arg] = stack[-arg], stack[-1]
-            
             case "CALL":
                 argc = arg
                 for _ in range(argc):
@@ -269,9 +266,6 @@ def _build_exit_state(
                     raise NotImplementedError("TODO")
                 stack.append(KnownValue(LocalToken(ins.offset)))
 
-            case "KW_NAMES":
-                pass
-
             case "CALL_FUNCTION_EX":
                 if arg & 1: # Has kwargs flag
                     stack.pop() # kwargs
@@ -281,6 +275,15 @@ def _build_exit_state(
                 if self != KnownValue(NullToken()):
                     raise NotImplementedError("TODO")
                 stack.append(KnownValue(LocalToken(ins.offset)))
+
+            case "DICT_MERGE":
+                stack.pop()  # mapping
+                stack.pop()  # base dict
+                stack.append(KnownValue(LocalToken(ins.offset)))
+
+            case "DICT_UPDATE" | "LIST_EXTEND" | "SET_UPDATE":
+                stack.pop()  # source mapping / iterable
+                stack[-arg] = KnownValue(LocalToken(ins.offset))
 
             case "DELETE_FAST":
                 locals[arg] = UnboundValue()
@@ -321,6 +324,13 @@ def _build_exit_state(
 
             case "JUMP_BACKWARD" | "JUMP_FORWARD":
                 pass
+
+            case "KW_NAMES":
+                pass
+
+            case "LIST_APPEND" | "SET_ADD":
+                stack.pop()  # value
+                stack[-arg] = KnownValue(LocalToken(ins.offset))
         
             case "LOAD_ATTR":
                 stack.pop()
@@ -329,9 +339,15 @@ def _build_exit_state(
                     stack.append(KnownValue(NullToken()))
 
                 stack.append(KnownValue(LocalToken(ins.offset)))
+            
+            case "LOAD_CLOSURE":
+                stack.append(KnownValue(LocalToken(ins.offset)))
 
             case "LOAD_CONST":
                 stack.append(KnownValue(ConstToken(arg)))
+            
+            case "LOAD_DEREF":
+                stack.append(KnownValue(LocalToken(ins.offset)))
         
             case "LOAD_FAST" | "LOAD_FAST_CHECK":
                 stack.append(locals[arg])
@@ -344,6 +360,27 @@ def _build_exit_state(
                 if arg & 1:
                     stack.append(KnownValue(NullToken()))
                 stack.append(KnownValue(GlobalToken(arg >> 1)))
+
+            case "MAKE_CELL":
+                pass # Handled statically by LocalsPlusLayout (TODO Verify here?)
+                
+            case "MAKE_FUNCTION":
+                stack.pop() # Code object
+
+                if arg & 8 != 0: # Has freevars
+                    stack.pop()
+                if arg & 4 != 0: # Has annotations
+                    stack.pop()
+                if arg & 2 != 0: # Has kw defaults
+                    stack.pop()
+                if arg & 1 != 0: # Has pos defaults
+                    stack.pop()
+
+                stack.append(KnownValue(LocalToken(ins.offset)))
+            
+            case "MAP_ADD":
+                stack.pop() # value
+                stack.pop() # key
 
             case (
                 "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE" | 
@@ -367,6 +404,9 @@ def _build_exit_state(
                 stack.pop()  # obj
                 stack.pop()  # value
 
+            case "STORE_DEREF":
+                stack.pop()  # value
+
             case "STORE_SUBSCR":
                 stack.pop()  # key
                 stack.pop()  # container
@@ -374,6 +414,9 @@ def _build_exit_state(
 
             case "STORE_FAST":
                 locals[arg] = stack.pop()
+
+            case "SWAP":
+                stack[-1], stack[-arg] = stack[-arg], stack[-1]
             
             case "UNPACK_EX":
                 count_before = arg & 0xff
@@ -401,3 +444,55 @@ def _build_exit_state(
         stack=stack,
     )
     return [exit_state] * len(block.successors)
+
+def build_localsplus_layout(context: LoweringContext) -> LocalsPlusLayout:
+    """ Build the layout of localsplus slots to our split locals + cells. """
+
+    # CPython f_localsplus layout is as follows:
+    #   co_varnames (locals + function params)
+    #   co_cellvars (excluding entries in co_varnames)
+    #   co_freevars
+    #
+    # We want to map to discrete locals and cell arrays.
+
+    map: list[LocalsPlusRef] = []
+    freevar_cells: list[int] = [] # Freevar mapping into our cells array
+    next_local_slot = 0
+    next_cell_slot = 0
+    params_to_cells: dict[int, str] = {}
+
+    params_count = context.code.co_argcount + context.code.co_kwonlyargcount
+    if context.code.co_flags & inspect.CO_VARARGS:
+        params_count += 1
+    if context.code.co_flags & inspect.CO_VARKEYWORDS:
+        params_count += 1
+    param_names = set(context.code.co_varnames[:params_count])
+
+    # Map locals and locals promoted to cells (MAKE_CELL target slots)
+    for var in context.code.co_varnames:
+        if var in context.code.co_cellvars:
+            if var in param_names:
+                params_to_cells[var] = next_cell_slot
+            map.append(CellSlotRef(next_cell_slot))
+            next_cell_slot += 1
+        else:
+            map.append(LocalSlotRef(next_local_slot))
+            next_local_slot += 1
+    
+    for var in context.code.co_cellvars:
+        if var not in context.code.co_varnames:
+            map.append(CellSlotRef(next_cell_slot))
+            next_cell_slot += 1
+
+    for var in context.code.co_freevars:
+        freevar_cells.append(next_cell_slot)
+        map.append(CellSlotRef(next_cell_slot))
+        next_cell_slot += 1
+    
+    return LocalsPlusLayout(
+        map = tuple(map),
+        num_locals = next_local_slot,
+        num_cells = next_cell_slot,
+        freevar_cells = tuple(freevar_cells),
+        params_to_cells = params_to_cells,
+    )

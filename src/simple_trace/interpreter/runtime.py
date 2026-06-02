@@ -3,13 +3,13 @@ from __future__ import annotations
 import builtins as py_builtins
 import itertools
 import operator
-from dataclasses import dataclass
+import types
+from dataclasses import dataclass, replace
 from typing import Any
 
 from simple_trace.ir.block import Block, BlockTarget, Branch, Jump, Return, Trap
 from simple_trace.ir.ids import BlockId, ConstId, FuncId, GlobalId, ValueId
 from simple_trace.ir.ir import (
-    FunctionParam,
     Global,
     GlobalSource,
     ParameterKind,
@@ -21,6 +21,7 @@ from simple_trace.ir.op import (
     BinaryOpKind,
     BinaryOpPayload,
     CallPayload,
+    CellPayload,
     CompareOpKind,
     CompareOpPayload,
     ConstPayload,
@@ -36,12 +37,41 @@ class InterpreterTrap(RuntimeError):
     pass
 
 
+_UNBOUND_CELL = object()
+
+
+@dataclass(slots=True)
+class _Cell:
+    value: Any = _UNBOUND_CELL
+
+
 @dataclass(slots=True)
 class _Frame:
     func: TracedFunction
     values: dict[ValueId, Any]
+    cells: list[_Cell]
     block_id: BlockId
     block_args: tuple[Any, ...]
+
+
+@dataclass(slots=True)
+class _InterpretedFunction:
+    interpreter: Interpreter
+    func: TracedFunction
+    closure: tuple[_Cell, ...]
+    pos_defaults: tuple[Any, ...]
+    kw_defaults: dict[str, Any]
+    annotations: Any
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self.interpreter._call_function(
+            self.func,
+            args,
+            kwargs,
+            closure=self.closure,
+            pos_defaults=self.pos_defaults,
+            kw_defaults=self.kw_defaults,
+        )
 
 
 class Interpreter:
@@ -64,18 +94,12 @@ class Interpreter:
         self._blocks_by_func: dict[FuncId, dict[BlockId, Block]] = {}
         self._consts_by_func: dict[FuncId, dict[ConstId, Any]] = {}
         self._globals_by_func: dict[FuncId, dict[GlobalId, Global]] = {}
+        self._lowered_code_by_code: dict[types.CodeType, TracedFunction] = {}
+        self._next_dynamic_func_id = 0
 
-        for func in program.functions:
-            if func.id in self._functions_by_id:
-                raise ValueError(f"Duplicate function id {func.id}")
-            if func.qualname in self._functions_by_name:
-                raise ValueError(f"Duplicate function qualname {func.qualname!r}")
-
-            self._functions_by_id[func.id] = func
-            self._functions_by_name[func.qualname] = func
-            self._blocks_by_func[func.id] = {block.id: block for block in func.blocks}
-            self._consts_by_func[func.id] = {const.id: const.value for const in func.consts}
-            self._globals_by_func[func.id] = {glob.id: glob for glob in func.globals}
+        for func in program.functions.values():
+            self._register_function(func)
+            self._next_dynamic_func_id = max(self._next_dynamic_func_id, int(func.id) + 1)
 
     def run_entry(
         self,
@@ -91,14 +115,50 @@ class Interpreter:
         kwargs: dict[str, Any] | None = None,
     ) -> Any:
         func = self._resolve_function(fn)
-        bound_values = self._bind_arguments(func, args, kwargs or {})
+        return self._call_function(func, args, kwargs or {})
+
+    def _call_function(
+        self,
+        func: TracedFunction,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        *,
+        closure: tuple[_Cell, ...] = (),
+        pos_defaults: tuple[Any, ...] = (),
+        kw_defaults: dict[str, Any] | None = None,
+    ) -> Any:
+        bound_values = self._bind_arguments(func, args, kwargs, pos_defaults, kw_defaults or {})
         frame = _Frame(
             func=func,
             values=bound_values,
+            cells=self._make_cells(func, bound_values, closure),
             block_id=func.entry_block,
             block_args=(),
         )
         return self._run_frame(frame)
+
+    def _register_function(self, func: TracedFunction) -> None:
+        if func.id in self._functions_by_id:
+            raise ValueError(f"Duplicate function id {func.id}")
+        if func.qualname in self._functions_by_name:
+            raise ValueError(f"Duplicate function qualname {func.qualname!r}")
+
+        self._functions_by_id[func.id] = func
+        self._functions_by_name[func.qualname] = func
+        self._blocks_by_func[func.id] = {block.id: block for block in func.blocks}
+        self._consts_by_func[func.id] = {const.id: const.value for const in func.consts}
+        self._globals_by_func[func.id] = {glob.id: glob for glob in func.globals}
+
+    def _register_dynamic_function(self, func: TracedFunction) -> TracedFunction:
+        assigned = replace(func, id=FuncId(self._next_dynamic_func_id))
+        self._next_dynamic_func_id += 1
+
+        self._functions_by_id[assigned.id] = assigned
+        self._functions_by_name.setdefault(assigned.qualname, assigned)
+        self._blocks_by_func[assigned.id] = {block.id: block for block in assigned.blocks}
+        self._consts_by_func[assigned.id] = {const.id: const.value for const in assigned.consts}
+        self._globals_by_func[assigned.id] = {glob.id: glob for glob in assigned.globals}
+        return assigned
 
     def run_method(
         self,
@@ -258,6 +318,7 @@ class Interpreter:
         if op.kind == OpKind.UNPACK_SEQUENCE:
             if len(op.args) != 1:
                 raise RuntimeError("UNPACK_SEQUENCE expects exactly one input")
+
             seq = self._get_value(frame, op.args[0])
             unpacked = tuple(seq)
             if len(unpacked) != len(op.results):
@@ -321,6 +382,27 @@ class Interpreter:
             self._store_single_result(frame, op, slice(*args))
             return
 
+        if op.kind == OpKind.GET_CELL_REF:
+            payload = self._expect_payload(op, CellPayload)
+            self._store_single_result(frame, op, self._get_cell(frame, payload.index))
+            return
+
+        if op.kind == OpKind.LOAD_CELL:
+            payload = self._expect_payload(op, CellPayload)
+            self._store_single_result(frame, op, self._read_cell(frame, payload.index))
+            return
+
+        if op.kind == OpKind.STORE_CELL:
+            payload = self._expect_payload(op, CellPayload)
+            (arg,) = op.args
+            value = self._get_value(frame, arg)
+            self._get_cell(frame, payload.index).value = value
+            if len(op.results) == 1:
+                frame.values[op.results[0]] = value
+            elif op.results:
+                raise RuntimeError(f"STORE_CELL expected zero or one result, got {len(op.results)}")
+            return
+
         if op.kind == OpKind.LEN:
             (arg,) = op.args
             self._store_single_result(frame, op, len(self._get_value(frame, arg)))
@@ -353,6 +435,9 @@ class Interpreter:
         if op.kind == OpKind.CALL_EX:
             callee, args_pack, kwargs_map = self._resolve_call_ex(frame, op)
             self._store_single_result(frame, op, callee(*args_pack, **kwargs_map))
+            return
+        if op.kind == OpKind.MAKE_FUNCTION:
+            self._store_single_result(frame, op, self._make_function(frame, op))
             return
         if op.kind == OpKind.CALL_EXTERN:
             raise NotImplementedError("CALL_EXTERN interpretation is not supported yet")
@@ -414,7 +499,6 @@ class Interpreter:
             OpKind.DEL_ATTR,
             OpKind.DEL_ITEM,
             OpKind.UNARY_OP,
-            OpKind.MAKE_FUNCTION,
         }:
             raise NotImplementedError(f"{op.kind} interpretation is not supported yet")
 
@@ -460,6 +544,122 @@ class Interpreter:
 
         return callee, args_pack, kwargs_map
 
+    def _make_function(self, frame: _Frame, op: Op) -> _InterpretedFunction:
+        if len(op.args) != 5:
+            raise RuntimeError(f"MAKE_FUNCTION expected 5 operands, got {len(op.args)}")
+
+        # Technically, this code doesn't distinguish between int and FuncId.
+        # This is sound, so long as the original bytecode is... But ideally
+        # we'ed introduce a runtime type (not just newtype) for fund IDs.
+        func_id = self._get_value(frame, op.args[0])
+        pos_defaults = self._get_value(frame, op.args[1])
+        kw_defaults = self._get_value(frame, op.args[2])
+        annotations = self._get_value(frame, op.args[3])
+        freevars = self._get_value(frame, op.args[4])
+
+        if not isinstance(func_id, int):
+            raise TypeError(f"MAKE_FUNCTION expected a FuncId (int), got {type(func_id).__name__}")
+
+        if pos_defaults is None:
+            normalized_pos_defaults: tuple[Any, ...] = ()
+        else:
+            normalized_pos_defaults = tuple(pos_defaults)
+
+        if kw_defaults is None:
+            normalized_kw_defaults: dict[str, Any] = {}
+        else:
+            normalized_kw_defaults = dict(kw_defaults)
+
+        if freevars is None:
+            closure: tuple[_Cell, ...] = ()
+        else:
+            closure = tuple(freevars)
+            for cell in closure:
+                if not isinstance(cell, _Cell):
+                    raise TypeError(
+                        f"MAKE_FUNCTION closure expected cell refs, got {type(cell).__name__}"
+                    )
+
+        return _InterpretedFunction(
+            interpreter=self,
+            func=self._functions_by_id[func_id],
+            closure=closure,
+            pos_defaults=normalized_pos_defaults,
+            kw_defaults=normalized_kw_defaults,
+            annotations=annotations,
+        )
+
+    def _lower_code_object(self, code: types.CodeType) -> TracedFunction:
+        try:
+            return self._lowered_code_by_code[code]
+        except KeyError:
+            pass
+
+        from simple_trace.tracer.py312.lower import lower
+
+        program = lower(
+            code,
+            live_globals=self.globals_env,
+            live_builtins=self.builtins_env,
+        )
+        lowered = program.functions[program.entry_function]
+        registered = self._register_dynamic_function(lowered)
+        self._lowered_code_by_code[code] = registered
+        return registered
+
+    def _get_cell(self, frame: _Frame, index: int) -> _Cell:
+        try:
+            return frame.cells[index]
+        except IndexError as exc:
+            raise IndexError(
+                f"Cell %{index} is not available in function {frame.func.qualname}"
+            ) from exc
+
+    def _read_cell(self, frame: _Frame, index: int) -> Any:
+        cell = self._get_cell(frame, index)
+        if cell.value is _UNBOUND_CELL:
+            raise NameError(f"cannot access unbound cell {index} in {frame.func.qualname}")
+        return cell.value
+
+    def _make_cells(
+        self,
+        func: TracedFunction,
+        values: dict[ValueId, Any],
+        closure: tuple[_Cell, ...],
+    ) -> list[_Cell]:
+        cell_count = max(self._cell_count(func), len(closure))
+        cells = [_Cell() for _ in range(cell_count)]
+
+        if closure:
+            freevar_count = len(func.freevars) if func.freevars else len(closure)
+            if len(closure) != freevar_count:
+                raise TypeError(
+                    f"{func.qualname} expected {freevar_count} closure cells, got {len(closure)}"
+                )
+            start = cell_count - freevar_count
+            for offset, cell in enumerate(closure):
+                cells[start + offset] = cell
+
+        for param in func.params:
+            if param.cell_slot is not None:
+                cells[param.cell_slot].value = values[param.id]
+
+        return cells
+
+    def _cell_count(self, func: TracedFunction) -> int:
+        max_cell = -1
+
+        for param in func.params:
+            if param.cell_slot is not None:
+                max_cell = max(max_cell, param.cell_slot)
+
+        for block in func.blocks:
+            for op in block.ops:
+                if isinstance(op.payload, CellPayload):
+                    max_cell = max(max_cell, op.payload.index)
+
+        return max_cell + 1
+
     def _expect_payload(self, op: Op, ty: type[Any]) -> Any:
         if not isinstance(op.payload, ty):
             raise TypeError(f"{op.kind} expected payload {ty.__name__}, got {type(op.payload).__name__}")
@@ -470,10 +670,29 @@ class Interpreter:
         func: TracedFunction,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
+        pos_defaults: tuple[Any, ...] = (),
+        kw_defaults: dict[str, Any] | None = None,
     ) -> dict[ValueId, Any]:
         values: dict[ValueId, Any] = {}
         remaining_args = list(args)
         remaining_kwargs = dict(kwargs)
+        kw_defaults = kw_defaults or {}
+
+        positional_params = [
+            param
+            for param in func.params
+            if param.kind
+            in {
+                ParameterKind.POSITIONAL_ONLY,
+                ParameterKind.POSITIONAL_OR_KEYWORD,
+            }
+        ]
+        default_start = len(positional_params) - len(pos_defaults)
+        positional_defaults = {
+            param.name: pos_defaults[i - default_start]
+            for i, param in enumerate(positional_params)
+            if i >= default_start
+        }
 
         for param in func.params:
             match param.kind:
@@ -482,6 +701,8 @@ class Interpreter:
                         values[param.id] = remaining_args.pop(0)
                     elif param.name in remaining_kwargs:
                         raise TypeError(f"{func.qualname}() got positional-only arg {param.name!r} as keyword")
+                    elif param.name in positional_defaults:
+                        values[param.id] = positional_defaults[param.name]
                     else:
                         raise TypeError(f"{func.qualname}() missing required positional-only arg {param.name!r}")
 
@@ -490,12 +711,16 @@ class Interpreter:
                         values[param.id] = remaining_args.pop(0)
                     elif param.name in remaining_kwargs:
                         values[param.id] = remaining_kwargs.pop(param.name)
+                    elif param.name in positional_defaults:
+                        values[param.id] = positional_defaults[param.name]
                     else:
                         raise TypeError(f"{func.qualname}() missing required argument {param.name!r}")
 
                 case ParameterKind.KEYWORD_ONLY:
                     if param.name in remaining_kwargs:
                         values[param.id] = remaining_kwargs.pop(param.name)
+                    elif param.name in kw_defaults:
+                        values[param.id] = kw_defaults[param.name]
                     else:
                         raise TypeError(f"{func.qualname}() missing required keyword-only arg {param.name!r}")
 

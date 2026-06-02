@@ -2,13 +2,13 @@ import inspect
 import types
 
 
-from simple_trace.ir.ids import GlobalId
+from simple_trace.ir.ids import FuncId, GlobalId
 from simple_trace.tracer.py312.context import LoweringContext
-from simple_trace.tracer.py312.block_analysis import find_entry_states
+from simple_trace.tracer.py312.block_analysis import build_localsplus_layout, find_entry_states
 from simple_trace.tracer.py312.block_lowering import FrameState, lower_block
 
 from ...ir.block import Block
-from ...ir.ir import ConstKind, Constant, FunctionParam, Global, GlobalSource, ParameterKind, TracedFunction
+from ...ir.ir import ConstKind, Constant, FunctionParam, Global, GlobalSource, ParameterKind, TracedFunction, TracedProgram
 from .decode import decode
 
 
@@ -16,8 +16,42 @@ def lower(
         code: types.CodeType,
         live_globals: dict[str, object] | None = None,
         live_builtins: dict[str, object] | None = None,
+    ) -> TracedProgram:
+    worklist: list[types.CodeType] = [code]
+    functions: dict[FuncId, TracedFunction] = {}
+    seen_code: set[types.CodeType] = set()
+    code_to_func: dict[types.CodeType, FuncId] = {}
+    next_func_id: FuncId = 0
+
+    while worklist:
+        code = worklist.pop()
+        lowered = _lower_one(code, next_func_id, live_globals, live_builtins)
+        functions[lowered.id] = lowered
+        code_to_func[code] = lowered.id
+        next_func_id += 1
+
+        for const in code.co_consts:
+            if isinstance(const, types.CodeType) and const not in seen_code:
+                worklist.append(const)
+                seen_code.add(const)
+        
+    _fixup_constants(functions, code_to_func)
+    
+    return TracedProgram(
+        entry_function = 0,
+        functions = functions,
+    )
+
+def _lower_one(
+        code: types.CodeType,
+        id: FuncId,
+        live_globals: dict[str, object] | None = None,
+        live_builtins: dict[str, object] | None = None,
     ) -> TracedFunction:
     context = LoweringContext(code=code, func=decode(code))
+
+    # Determine the localsplus array layout
+    context.localsplus_layout = build_localsplus_layout(context)
 
     # Create values for locals (co_varnames)
     params = _build_function_params(context)
@@ -38,7 +72,7 @@ def lower(
         live_builtins or {},
     )
 
-    # Determine bound locals and stack depth for each block.
+    # Determine locals layout and stack depth for each block.
     entry_states = find_entry_states(context, params)
 
     # Lower blocks
@@ -70,13 +104,15 @@ def lower(
         blocks.append(lowered_blocks[i])
         
     return TracedFunction(
-        id=0, # TODO
+        id=id,
         qualname=context.func.qualname,
         filename=context.func.filename,
         firstlineno=context.func.firstlineno,
         entry_block=0, # TODO?
         params=tuple(params),
         blocks=tuple(blocks),
+        freevars=code.co_freevars,
+        cellvars=code.co_cellvars,
         consts=tuple(context.consts),
         globals=context.globals,
     )
@@ -100,6 +136,10 @@ def _build_function_params(
     code = context.code
     params: list[FunctionParam] = []
 
+    assert(context.localsplus_layout is not None)
+    def get_cell(i: int) -> int | None:
+        return context.localsplus_layout.params_to_cells.get(code.co_varnames[i], None)
+
     i = 0
 
     # Handle position-only args
@@ -108,6 +148,7 @@ def _build_function_params(
             id = context.take_value_id(),
             name = code.co_varnames[i],
             kind = ParameterKind.POSITIONAL_ONLY,
+            cell_slot = get_cell(i),
         ))
         i += 1
     
@@ -117,6 +158,7 @@ def _build_function_params(
             id = context.take_value_id(),
             name = code.co_varnames[i],
             kind = ParameterKind.POSITIONAL_OR_KEYWORD,
+            cell_slot = get_cell(i),
         ))
         i += 1
 
@@ -126,6 +168,7 @@ def _build_function_params(
             id = context.take_value_id(),
             name = code.co_varnames[i],
             kind = ParameterKind.KEYWORD_ONLY,
+            cell_slot = get_cell(i),
         ))
         i += 1
 
@@ -135,6 +178,7 @@ def _build_function_params(
             id = context.take_value_id(),
             name = code.co_varnames[i],
             kind = ParameterKind.VAR_POSITIONAL,
+            cell_slot = get_cell(i),
         ))
         i += 1
 
@@ -144,6 +188,7 @@ def _build_function_params(
             id = context.take_value_id(),
             name = code.co_varnames[i],
             kind = ParameterKind.VAR_KEYWORD,
+            cell_slot = get_cell(i),
         ))
         i += 1
     
@@ -194,3 +239,30 @@ def _build_globals(
     return tuple(
         build_global(id) for id in sorted(used_globals)
     ), mapping
+
+def _fixup_constants(
+    functions: dict[FuncId, TracedFunction], 
+    code_to_func: dict[types.CodeType, FuncId]
+) -> None:
+    # Replace code objects in the constants table with references
+    # to the lowered function ID.
+    for func in functions.values():
+        changed: bool = False
+        new_consts: list[Constant] = list(func.consts)
+        for i, const in enumerate(func.consts):
+            if const.kind == ConstKind.CODE:
+                lowered_func_id = code_to_func.get(const.value, None)
+
+                if lowered_func_id is None:
+                    raise RuntimeError("Code constant was not lowered.")
+                
+                changed = True
+                new_consts[i] = Constant(
+                    id = const.id,
+                    kind = ConstKind.FUNC_ID,
+                    value = lowered_func_id
+                )
+        
+        if changed:
+            func.consts = tuple(new_consts)
+

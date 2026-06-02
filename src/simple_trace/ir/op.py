@@ -57,6 +57,11 @@ class OpKind(StrEnum):
     CONST = "const"
     GLOBAL = "global"
 
+    # Cell access
+    LOAD_CELL = "load_cell" # CPython LOAD_DEREF
+    STORE_CELL = "store_cell" # CPython STORE_DEREF
+    GET_CELL_REF = "get_cell_ref" # CPython LOAD_CLOSURE
+
 
 @dataclass(frozen=True, slots=True)
 class AttrPayload:
@@ -94,6 +99,17 @@ class CompareOpKind(IntEnum):
     IS = 6
     IS_NOT = 7
 
+
+@dataclass(frozen=True, slots=True)
+class CallPayload:
+    kw_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class CellPayload:
+    index: int
+
+
 @dataclass(frozen=True, slots=True)
 class CompareOpPayload:
     op: CompareOpKind
@@ -102,11 +118,6 @@ class CompareOpPayload:
 @dataclass(frozen=True, slots=True)
 class ContainsPayload:
     invert: bool
-
-
-@dataclass(frozen=True, slots=True)
-class CallPayload:
-    kw_names: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,6 +140,7 @@ type Payload = (
     AttrPayload
     | BinaryOpPayload
     | CallPayload
+    | CellPayload
     | CompareOpPayload
     | ContainsPayload
     | ConstPayload

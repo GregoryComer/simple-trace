@@ -3,10 +3,10 @@ import copy
 
 from simple_trace.ir.block import Block, BlockParam, BlockTarget, Branch, Jump, Return, Terminator
 from simple_trace.ir.ir import ConstKind
-from simple_trace.ir.op import AttrPayload, BinaryOpPayload, CallPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, GlobalPayload, Op, OpKind, UnpackExPayload
+from simple_trace.ir.op import AttrPayload, BinaryOpPayload, CallPayload, CellPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, GlobalPayload, Op, OpKind, UnpackExPayload
 from simple_trace.tracer.py312.block_analysis import ConstToken, EntrySlot, EntryState, GlobalToken, KnownValue, SlotKind
 from simple_trace.tracer.py312.bytecode_types import BytecodeBlock
-from simple_trace.tracer.py312.context import LoweringContext
+from simple_trace.tracer.py312.context import CellSlotRef, LoweringContext
 from simple_trace.tracer.py312.encoding import decode_binary_op_arg, decode_compare_op_arg
 from ...ir.ids import BlockId, ConstId, GlobalId, ValueId
 
@@ -132,19 +132,9 @@ def lower_block(
                     payload = BinaryOpPayload(op_kind)
                 ))
                 state.stack.append(res)
-            
-            case "BINARY_SUBSCR":
-                rhs = state.stack.pop()
-                lhs = state.stack.pop()
-                res = context.take_value_id()
 
-                out_ops.append(Op(
-                    id = context.take_op_id(),
-                    kind = OpKind.GET_ITEM,
-                    results = (res,),
-                    args = (lhs, rhs),
-                ))
-                state.stack.append(res)
+            case "COPY_FREE_VARS":
+                pass
             
             case "BINARY_SLICE":
                 stop = state.stack.pop()
@@ -169,39 +159,16 @@ def lower_block(
                 ))
                 state.stack.append(res)
 
-            case "BUILD_LIST":
+            case "BINARY_SUBSCR":
+                rhs = state.stack.pop()
+                lhs = state.stack.pop()
                 res = context.take_value_id()
-                args = tuple(reversed([state.stack.pop() for _ in range(arg)]))
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
-                    kind = OpKind.MAKE_LIST,
+                    kind = OpKind.GET_ITEM,
                     results = (res,),
-                    args = args,
-                ))
-                state.stack.append(res)
-
-            case "BUILD_SET":
-                res = context.take_value_id()
-                args = tuple(reversed([state.stack.pop() for _ in range(arg)]))
-
-                out_ops.append(Op(
-                    id = context.take_op_id(),
-                    kind = OpKind.MAKE_SET,
-                    results = (res,),
-                    args = args,
-                ))
-                state.stack.append(res)
-            
-            case "BUILD_MAP":
-                res = context.take_value_id()
-                args = tuple(reversed([state.stack.pop() for _ in range(arg * 2)]))
-
-                out_ops.append(Op(
-                    id = context.take_op_id(),
-                    kind = OpKind.MAKE_DICT,
-                    results = (res,),
-                    args = args,
+                    args = (lhs, rhs),
                 ))
                 state.stack.append(res)
 
@@ -235,32 +202,42 @@ def lower_block(
                 ))
                 state.stack.append(res)
 
-            case "DICT_MERGE":
-                mapping = state.stack.pop()
-                base = state.stack.pop()
+            case "BUILD_LIST":
                 res = context.take_value_id()
+                args = tuple(reversed([state.stack.pop() for _ in range(arg)]))
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
-                    kind = OpKind.DICT_MERGE,
+                    kind = OpKind.MAKE_LIST,
                     results = (res,),
-                    args = (base, mapping),
+                    args = args,
                 ))
                 state.stack.append(res)
 
-            case "DICT_UPDATE":
-                mapping = state.stack.pop()
-                base = state.stack[-arg]
+            case "BUILD_MAP":
                 res = context.take_value_id()
+                args = tuple(reversed([state.stack.pop() for _ in range(arg * 2)]))
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
-                    kind = OpKind.DICT_UPDATE,
+                    kind = OpKind.MAKE_DICT,
                     results = (res,),
-                    args = (base, mapping),
+                    args = args,
                 ))
-                state.stack[-arg] = res
-            
+                state.stack.append(res)
+
+            case "BUILD_SET":
+                res = context.take_value_id()
+                args = tuple(reversed([state.stack.pop() for _ in range(arg)]))
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.MAKE_SET,
+                    results = (res,),
+                    args = args,
+                ))
+                state.stack.append(res)
+
             case "BUILD_TUPLE":
                 res = context.take_value_id()
                 args = tuple(reversed([state.stack.pop() for _ in range(arg)]))
@@ -273,61 +250,6 @@ def lower_block(
                 ))
                 state.stack.append(res)
 
-            case "LIST_EXTEND":
-                iterable = state.stack.pop()
-                base = state.stack[-arg]
-                res = context.take_value_id()
-
-                out_ops.append(Op(
-                    id = context.take_op_id(),
-                    kind = OpKind.LIST_EXTEND,
-                    results = (res,),
-                    args = (base, iterable),
-                ))
-                state.stack[-arg] = res
-
-            case "LIST_APPEND":
-                value = state.stack.pop()
-                base = state.stack[-arg]
-                res = context.take_value_id()
-
-                out_ops.append(Op(
-                    id = context.take_op_id(),
-                    kind = OpKind.LIST_APPEND,
-                    results = (res,),
-                    args = (base, value),
-                ))
-                state.stack[-arg] = res
-
-            case "SET_UPDATE":
-                iterable = state.stack.pop()
-                base = state.stack[-arg]
-                res = context.take_value_id()
-
-                out_ops.append(Op(
-                    id = context.take_op_id(),
-                    kind = OpKind.SET_UPDATE,
-                    results = (res,),
-                    args = (base, iterable),
-                ))
-                state.stack[-arg] = res
-
-            case "SET_ADD":
-                value = state.stack.pop()
-                base = state.stack[-arg]
-                res = context.take_value_id()
-
-                out_ops.append(Op(
-                    id = context.take_op_id(),
-                    kind = OpKind.SET_ADD,
-                    results = (res,),
-                    args = (base, value),
-                ))
-                state.stack[-arg] = res
-
-            case "SWAP":
-                state.stack[-1], state.stack[-arg] = state.stack[-arg], state.stack[-1]
-            
             case "CALL":
                 res = context.take_value_id()
 
@@ -372,12 +294,6 @@ def lower_block(
                 ))
                 state.stack.append(res)
 
-            case "KW_NAMES":
-                kw_names = context.code.co_consts[arg]
-                if not isinstance(kw_names, tuple) or not all(isinstance(name, str) for name in kw_names):
-                    raise TypeError("KW_NAMES expects a tuple of strings")
-                pending_kw_names = kw_names
-
             case "COMPARE_OP" | "IS_OP":
                 rhs = state.stack.pop()
                 lhs = state.stack.pop()
@@ -414,6 +330,32 @@ def lower_block(
                     payload = ContainsPayload(invert)
                 ))
                 state.stack.append(res)
+
+            case "DICT_MERGE":
+                mapping = state.stack.pop()
+                base = state.stack.pop()
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.DICT_MERGE,
+                    results = (res,),
+                    args = (base, mapping),
+                ))
+                state.stack.append(res)
+
+            case "DICT_UPDATE":
+                mapping = state.stack.pop()
+                base = state.stack[-arg]
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.DICT_UPDATE,
+                    results = (res,),
+                    args = (base, mapping),
+                ))
+                state.stack[-arg] = res
             
             case "END_FOR":
                 pass
@@ -460,10 +402,41 @@ def lower_block(
                 ))
                 state.stack.append(res)
 
-            case "LOAD_CONST":
-                res = emit_const(arg)
-                state.stack.append(res)
-            
+            case "JUMP_BACKWARD" | "JUMP_FORWARD":
+                terminator = Jump(build_block_target(bytecode.successors[0]))
+
+            case "KW_NAMES":
+                kw_names = context.code.co_consts[arg]
+                if not isinstance(kw_names, tuple) or not all(isinstance(name, str) for name in kw_names):
+                    raise TypeError("KW_NAMES expects a tuple of strings")
+                pending_kw_names = kw_names
+
+            case "LIST_APPEND":
+                value = state.stack.pop()
+                base = state.stack[-arg]
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.LIST_APPEND,
+                    results = (res,),
+                    args = (base, value),
+                ))
+                state.stack[-arg] = res
+
+            case "LIST_EXTEND":
+                iterable = state.stack.pop()
+                base = state.stack[-arg]
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.LIST_EXTEND,
+                    results = (res,),
+                    args = (base, iterable),
+                ))
+                state.stack[-arg] = res
+
             case "LOAD_ATTR":
                 res = context.take_value_id()
                 val = state.stack.pop()
@@ -479,6 +452,40 @@ def lower_block(
                     payload = AttrPayload(context.code.co_names[arg >> 1])
                 ))
                 state.stack.append(res)
+            
+            case "LOAD_CLOSURE":
+                res = context.take_value_id()
+                ref = context.localsplus_layout.map[arg]
+                if not isinstance(ref, CellSlotRef):
+                    raise RuntimeError("Deref target is not known to be a cell.")
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.GET_CELL_REF,
+                    results = (res,),
+                    args = (),
+                    payload = CellPayload(ref.index),
+                ))
+                state.stack.append(res)
+
+            case "LOAD_CONST":
+                res = emit_const(arg)
+                state.stack.append(res)
+
+            case "LOAD_DEREF":
+                res = context.take_value_id()
+                ref = context.localsplus_layout.map[arg]
+                if not isinstance(ref, CellSlotRef):
+                    raise RuntimeError("Deref target is not known to be a cell.")
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.LOAD_CELL,
+                    results = (res,),
+                    args = (),
+                    payload = CellPayload(ref.index),
+                ))
+                state.stack.append(res)
 
             case "LOAD_FAST" | "LOAD_FAST_CHECK":
                 val = state.locals[arg]
@@ -489,9 +496,6 @@ def lower_block(
                 state.stack.append(val)
                 state.locals[arg] = None
 
-            case "JUMP_BACKWARD" | "JUMP_FORWARD":
-                terminator = Jump(build_block_target(bytecode.successors[0]))
-            
             case "LOAD_GLOBAL":
                 if arg & 1:
                     state.stack.append(NullValue())
@@ -504,13 +508,52 @@ def lower_block(
                     kind = OpKind.GLOBAL,
                     results = (res,),
                     args = (),
-                    payload = GlobalPayload(global_id)
+                    payload = GlobalPayload(global_id),
                 ))
                 state.stack.append(res)
             
+            case "MAKE_CELL":
+                pass # Handled statically
+                
+            case "MAKE_FUNCTION":
+                none_val: ValueId | None = None
+                def get_none():
+                    nonlocal none_val
+                    if none_val is None:
+                        none_const = context.get_or_add_constant(ConstKind.NONE, None)
+                        none_val = emit_const(none_const)
+                    return none_val
+
+                code_obj = state.stack.pop()
+                freevars = state.stack.pop() if arg & 8 != 0 else get_none()
+                annotations = state.stack.pop() if arg & 4 != 0 else get_none()
+                kw_defaults = state.stack.pop() if arg & 2 != 0 else get_none()
+                pos_defaults = state.stack.pop() if arg & 1 != 0 else get_none()
+
+                res = context.take_value_id()
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.MAKE_FUNCTION,
+                    results = (res,),
+                    args = (code_obj, pos_defaults, kw_defaults, annotations, freevars),
+                ))
+                state.stack.append(res)
+            
+            case "MAP_ADD":
+                value = state.stack.pop()
+                key = state.stack.pop()
+                container = state.stack[-arg]
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.SET_ITEM,
+                    results = (),
+                    args = (container, key, value),
+                ))
+            
             case (
-                "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_TRUE" | 
-                "POP_JUMP_IF_NONE" | "POP_JUMP_IF_NOT_NONE"
+                "POP_JUMP_IF_FALSE" | "POP_JUMP_IF_NONE" |
+                "POP_JUMP_IF_NOT_NONE" | "POP_JUMP_IF_TRUE"
             ):
                 val = state.stack.pop()
                 val_as_bool = context.take_value_id()
@@ -575,6 +618,32 @@ def lower_block(
                 val = state.stack.pop()
                 terminator = Return(val)
 
+            case "SET_ADD":
+                value = state.stack.pop()
+                base = state.stack[-arg]
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.SET_ADD,
+                    results = (res,),
+                    args = (base, value),
+                ))
+                state.stack[-arg] = res
+
+            case "SET_UPDATE":
+                iterable = state.stack.pop()
+                base = state.stack[-arg]
+                res = context.take_value_id()
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.SET_UPDATE,
+                    results = (res,),
+                    args = (base, iterable),
+                ))
+                state.stack[-arg] = res
+
             case "STORE_ATTR":
                 obj = state.stack.pop()
                 value = state.stack.pop()
@@ -586,6 +655,24 @@ def lower_block(
                     args = (obj, value),
                     payload = AttrPayload(context.code.co_names[arg])
                 ))
+
+            case "STORE_DEREF":
+                value = state.stack.pop()
+                ref = context.localsplus_layout.map[arg]
+                if not isinstance(ref, CellSlotRef):
+                    raise RuntimeError("Deref target is not known to be a cell.")
+
+                out_ops.append(Op(
+                    id = context.take_op_id(),
+                    kind = OpKind.STORE_CELL,
+                    results = (),
+                    args = (value,),
+                    payload = CellPayload(ref.index),
+                ))
+
+            case "STORE_FAST":
+                val = state.stack.pop()
+                state.locals[arg] = val
 
             case "STORE_SUBSCR":
                 key = state.stack.pop()
@@ -599,9 +686,8 @@ def lower_block(
                     args = (container, key, value),
                 ))
 
-            case "STORE_FAST":
-                val = state.stack.pop()
-                state.locals[arg] = val
+            case "SWAP":
+                state.stack[-1], state.stack[-arg] = state.stack[-arg], state.stack[-1]
             
             case "UNPACK_EX":
                 val = state.stack.pop()
