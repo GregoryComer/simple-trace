@@ -1,8 +1,10 @@
 import pytest
 import types
+from dataclasses import replace
 
-from simple_trace.interpreter import Interpreter
+from simple_trace.interpreter import Interpreter, InterpreterTrap
 from simple_trace.ir.block import Branch, Jump, Return
+from simple_trace.ir.ids import FuncId
 from simple_trace.ir.ir import ConstKind, Global, GlobalSource, ParameterKind, TracedProgram
 from simple_trace.ir.op import BinaryOpKind, BinaryOpPayload, CompareOpKind, CompareOpPayload, ConstPayload, GlobalPayload, Op, OpId, OpKind
 from simple_trace.tracer.py312.block_analysis import EntryState, GlobalToken, KnownValue
@@ -39,14 +41,19 @@ def _lower_program(fn):
     )
 
 
-def _lower_and_run(fn, args=(), kwargs=None):
+def _lower_and_run(fn, args=(), kwargs=None, allowed_callables=()):
     program = _lower_program(fn)
     interp = Interpreter(
         program,
         globals_env=fn.__globals__,
         builtins_env=_builtins_dict(fn),
+        allowed_callables=allowed_callables,
     )
     return interp.run_entry(args, kwargs or {})
+
+
+def _global_python_helper_for_call_test(x):
+    return x + 1
 
 
 def test_lower_branchless_add() -> None:
@@ -626,7 +633,7 @@ def test_lower_and_interpret_fast_self_method_call_returns_result() -> None:
         entry_function=func.id,
         functions={func.id: func},
     )
-    interp = Interpreter(program)
+    interp = Interpreter(program, allowed_callables=(Box.inc,))
 
     assert interp.run_entry((Box(), 3)) == 4
 
@@ -1033,7 +1040,7 @@ def test_lower_and_interpret_call_function_ex_splat_args() -> None:
         for ins in dis.get_instructions(call_splat.__code__)
     )
 
-    assert _lower_and_run(call_splat, args=(add2, (1, 2))) == 3
+    assert _lower_and_run(call_splat, args=(add2, (1, 2)), allowed_callables=(add2,)) == 3
 
 
 def test_lower_and_interpret_call_function_ex_splat_kwargs() -> None:
@@ -1048,7 +1055,11 @@ def test_lower_and_interpret_call_function_ex_splat_kwargs() -> None:
         for ins in dis.get_instructions(call_splat_kwargs.__code__)
     )
 
-    assert _lower_and_run(call_splat_kwargs, args=(add_kw, (1,), {"b": 2})) == 3
+    assert _lower_and_run(
+        call_splat_kwargs,
+        args=(add_kw, (1,), {"b": 2}),
+        allowed_callables=(add_kw,),
+    ) == 3
 
 
 def test_lower_and_interpret_call_function_ex_kwargs_only() -> None:
@@ -1063,7 +1074,11 @@ def test_lower_and_interpret_call_function_ex_kwargs_only() -> None:
         for ins in dis.get_instructions(call_kwargs_only.__code__)
     )
 
-    assert _lower_and_run(call_kwargs_only, args=(add_kw, {"a": 1, "b": 2})) == 3
+    assert _lower_and_run(
+        call_kwargs_only,
+        args=(add_kw, {"a": 1, "b": 2}),
+        allowed_callables=(add_kw,),
+    ) == 3
 
 
 def test_lower_and_interpret_dict_merge_for_kwargs_only_call() -> None:
@@ -1083,7 +1098,11 @@ def test_lower_and_interpret_dict_merge_for_kwargs_only_call() -> None:
         for ins in instructions
     )
 
-    assert _lower_and_run(call_kwargs_only, args=(add_kw, {"a": 1, "b": 2})) == 3
+    assert _lower_and_run(
+        call_kwargs_only,
+        args=(add_kw, {"a": 1, "b": 2}),
+        allowed_callables=(add_kw,),
+    ) == 3
 
 
 def test_lower_and_interpret_dict_merge_for_args_and_kwargs_call() -> None:
@@ -1103,7 +1122,11 @@ def test_lower_and_interpret_dict_merge_for_args_and_kwargs_call() -> None:
         for ins in instructions
     )
 
-    assert _lower_and_run(call_splat_kwargs, args=(add_kw, (1,), {"b": 2})) == 3
+    assert _lower_and_run(
+        call_splat_kwargs,
+        args=(add_kw, (1,), {"b": 2}),
+        allowed_callables=(add_kw,),
+    ) == 3
 
 
 def test_lower_and_interpret_is_op_identity_compare() -> None:
@@ -1169,7 +1192,7 @@ def test_lower_and_interpret_keyword_call_via_kw_names() -> None:
     assert any(ins.opname == "KW_NAMES" for ins in instructions)
     assert any(ins.opname == "CALL" for ins in instructions)
 
-    assert _lower_and_run(kw_call, args=(kw_only, 7)) == 7
+    assert _lower_and_run(kw_call, args=(kw_only, 7), allowed_callables=(kw_only,)) == 7
 
 
 def test_lower_and_interpret_build_const_key_map_returns_dict() -> None:
@@ -1322,4 +1345,143 @@ def test_lower_and_interpret_nested_closure() -> None:
 
     test_kwargs = { "a": 2, "b": 3 }
     assert _lower_and_run(func_w_nested_closure, args=(5,), kwargs=test_kwargs) == 19
-    
+
+
+def test_lower_and_interpret_nonlocal_cell_mutation() -> None:
+    def nonlocal_mutation(x):
+        y = x
+
+        def inc():
+            nonlocal y
+            y += 1
+            return y
+
+        return inc() + inc()
+
+    assert _lower_and_run(nonlocal_mutation, args=(3,)) == 9
+
+
+def test_lower_and_interpret_nested_function_positional_default() -> None:
+    def nested_default(x):
+        def inner(y=x):
+            return y
+
+        return inner()
+
+    assert _lower_and_run(nested_default, args=(3,)) == 3
+
+
+def test_lower_and_interpret_nested_function_keyword_only_default() -> None:
+    def nested_kw_default(x):
+        def inner(*, y=x):
+            return y
+
+        return inner()
+
+    assert _lower_and_run(nested_kw_default, args=(3,)) == 3
+
+
+def test_lower_and_interpret_lambda_closure() -> None:
+    def lambda_closure(x):
+        f = lambda y: x + y
+        return f(2)
+
+    assert any(ins.opname == "MAKE_FUNCTION" for ins in dis.get_instructions(lambda_closure.__code__))
+
+    assert _lower_and_run(lambda_closure, args=(3,)) == 5
+
+
+def test_lower_and_interpret_list_comprehension_captures_freevar() -> None:
+    def list_comp_closure(x, vals):
+        return [x + v for v in vals]
+
+    assert _lower_and_run(list_comp_closure, args=(3, [1, 2, 3])) == [4, 5, 6]
+
+
+def test_lower_and_interpret_returned_closure_remains_callable() -> None:
+    def make_adder(x):
+        def inner(y):
+            return x + y
+
+        return inner
+
+    returned = _lower_and_run(make_adder, args=(3,))
+
+    assert returned(4) == 7
+
+
+def test_lower_and_interpret_closure_captures_branch_assigned_cell() -> None:
+    def branch_assigned_cell(flag):
+        if flag:
+            x = 1
+        else:
+            x = 2
+
+        def inner():
+            return x
+
+        return inner()
+
+    assert _lower_and_run(branch_assigned_cell, args=(True,)) == 1
+    assert _lower_and_run(branch_assigned_cell, args=(False,)) == 2
+
+
+def test_lower_and_interpret_global_python_helper_call_returns_result() -> None:
+    def call_helper(x):
+        return _global_python_helper_for_call_test(x)
+
+    assert _lower_and_run(
+        call_helper,
+        args=(3,),
+        allowed_callables=(_global_python_helper_for_call_test,),
+    ) == 4
+
+
+def test_lower_and_interpret_traced_global_python_helper_call_returns_result() -> None:
+    def call_helper(x):
+        return _global_python_helper_for_call_test(x)
+
+    call_program = _lower_program(call_helper)
+    helper_program = _lower_program(_global_python_helper_for_call_test)
+    call_func = call_program.functions[call_program.entry_function]
+    helper_func = replace(
+        helper_program.functions[helper_program.entry_function],
+        id=FuncId(1),
+    )
+    program = TracedProgram(
+        entry_function=call_func.id,
+        functions={
+            call_func.id: call_func,
+            helper_func.id: helper_func,
+        },
+    )
+    interp = Interpreter(
+        program,
+        globals_env=call_helper.__globals__,
+        builtins_env=_builtins_dict(call_helper),
+    )
+
+    assert interp.run_entry((3,)) == 4
+
+
+def test_lower_captures_global_python_helper_call_target() -> None:
+    def call_helper(x):
+        return _global_python_helper_for_call_test(x)
+
+    program = _lower_program(call_helper)
+    interp = Interpreter(
+        program,
+        globals_env=call_helper.__globals__,
+        builtins_env=_builtins_dict(call_helper),
+    )
+
+    assert len(program.functions) == 2
+    assert interp.run_entry((3,)) == 4
+
+
+def test_lower_and_interpret_unwhitelisted_global_python_helper_call_traps() -> None:
+    def call_helper(x):
+        return _global_python_helper_for_call_test(x)
+
+    with pytest.raises(InterpreterTrap):
+        _lower_and_run(call_helper, args=(3,))

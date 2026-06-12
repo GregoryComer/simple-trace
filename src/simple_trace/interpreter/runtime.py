@@ -4,6 +4,7 @@ import builtins as py_builtins
 import itertools
 import operator
 import types
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -81,6 +82,7 @@ class Interpreter:
         *,
         globals_env: dict[str, Any] | None = None,
         builtins_env: dict[str, Any] | None = None,
+        allowed_callables: Iterable[Any] | None = None,
     ) -> None:
         self.program = program
         self.globals_env = globals_env if globals_env is not None else {}
@@ -88,6 +90,16 @@ class Interpreter:
             self.builtins_env = vars(py_builtins)
         else:
             self.builtins_env = builtins_env
+        self._builtin_callable_keys = {
+            self._callable_key(value)
+            for value in self.builtins_env.values()
+            if callable(value)
+        }
+        self._allowed_callable_keys = {
+            self._callable_key(value)
+            for value in (allowed_callables or ())
+            if callable(value)
+        }
 
         self._functions_by_id: dict[FuncId, TracedFunction] = {}
         self._functions_by_name: dict[str, TracedFunction] = {}
@@ -430,11 +442,11 @@ class Interpreter:
             positional = argv[:-kw_count] if kw_count else argv
             keyword_vals = argv[-kw_count:] if kw_count else ()
             kwargs = dict(zip(payload.kw_names, keyword_vals))
-            self._store_single_result(frame, op, callee(*positional, **kwargs))
+            self._store_single_result(frame, op, self._invoke_callable(callee, positional, kwargs))
             return
         if op.kind == OpKind.CALL_EX:
             callee, args_pack, kwargs_map = self._resolve_call_ex(frame, op)
-            self._store_single_result(frame, op, callee(*args_pack, **kwargs_map))
+            self._store_single_result(frame, op, self._invoke_callable(callee, args_pack, kwargs_map))
             return
         if op.kind == OpKind.MAKE_FUNCTION:
             self._store_single_result(frame, op, self._make_function(frame, op))
@@ -543,6 +555,68 @@ class Interpreter:
             kwargs_map = {}
 
         return callee, args_pack, kwargs_map
+
+    def _invoke_callable(self, callee: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> Any:
+        if isinstance(callee, _InterpretedFunction):
+            return callee(*args, **kwargs)
+
+        traced_call = self._resolve_traced_python_callable(callee, args)
+        if traced_call is not None:
+            func, traced_args = traced_call
+            return self._call_function(func, traced_args, kwargs)
+
+        if self._is_allowed_native_callable(callee):
+            return callee(*args, **kwargs)
+
+        raise InterpreterTrap(f"Unsupported call target: {self._callable_name(callee)}")
+
+    def _resolve_traced_python_callable(
+        self,
+        callee: Any,
+        args: tuple[Any, ...],
+    ) -> tuple[TracedFunction, tuple[Any, ...]] | None:
+        if isinstance(callee, types.FunctionType):
+            func = self._lookup_traced_python_function(callee)
+            if func is not None:
+                return func, args
+
+        if isinstance(callee, types.MethodType) and isinstance(callee.__func__, types.FunctionType):
+            func = self._lookup_traced_python_function(callee.__func__)
+            if func is not None:
+                return func, (callee.__self__, *args)
+
+        return None
+
+    def _lookup_traced_python_function(self, py_func: types.FunctionType) -> TracedFunction | None:
+        code = py_func.__code__
+        for func in self._functions_by_id.values():
+            if (
+                func.qualname == py_func.__qualname__
+                and func.filename == code.co_filename
+                and func.firstlineno == code.co_firstlineno
+            ):
+                return func
+        return None
+
+    def _is_allowed_native_callable(self, callee: Any) -> bool:
+        if not callable(callee):
+            return False
+        key = self._callable_key(callee)
+        return key in self._builtin_callable_keys or key in self._allowed_callable_keys
+
+    def _callable_key(self, callee: Any) -> int:
+        if isinstance(callee, types.MethodType):
+            return id(callee.__func__)
+        return id(callee)
+
+    def _callable_name(self, callee: Any) -> str:
+        module = getattr(callee, "__module__", None)
+        qualname = getattr(callee, "__qualname__", None)
+        if module and qualname:
+            return f"{module}.{qualname}"
+        if qualname:
+            return qualname
+        return repr(callee)
 
     def _make_function(self, frame: _Frame, op: Op) -> _InterpretedFunction:
         if len(op.args) != 5:

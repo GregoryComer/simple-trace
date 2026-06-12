@@ -1,5 +1,6 @@
 import inspect
 import types
+from dataclasses import dataclass, field
 
 
 from simple_trace.ir.ids import FuncId, GlobalId
@@ -12,41 +13,62 @@ from ...ir.ir import ConstKind, Constant, FunctionParam, Global, GlobalSource, P
 from .decode import decode
 
 
+@dataclass(slots=True)
+class ProgramLoweringContext:
+    live_globals: dict[str, object]
+    live_builtins: dict[str, object]
+
+    functions: dict[FuncId, TracedFunction] = field(default_factory=dict)
+    code_to_func: dict[types.CodeType, FuncId] = field(default_factory=dict)
+    worklist: list[types.CodeType] = field(default_factory=list)
+
+    next_func_id: int = 0
+
+    def enqueue(self, code: types.CodeType) -> FuncId:
+        id = self.code_to_func.get(code, None)
+
+        if id is None:
+            id = self.take_func_id()
+            self.code_to_func[code] = id
+            self.worklist.append(code)
+
+        return id
+
+    def take_func_id(self) -> int:
+        id = self.next_func_id
+        self.next_func_id += 1
+        return id
+
 def lower(
         code: types.CodeType,
         live_globals: dict[str, object] | None = None,
         live_builtins: dict[str, object] | None = None,
     ) -> TracedProgram:
-    worklist: list[types.CodeType] = [code]
-    functions: dict[FuncId, TracedFunction] = {}
-    seen_code: set[types.CodeType] = set()
-    code_to_func: dict[types.CodeType, FuncId] = {}
-    next_func_id: FuncId = 0
+    context = ProgramLoweringContext(live_globals, live_builtins)
 
-    while worklist:
-        code = worklist.pop()
-        lowered = _lower_one(code, next_func_id, live_globals, live_builtins)
-        functions[lowered.id] = lowered
-        code_to_func[code] = lowered.id
-        next_func_id += 1
+    context.enqueue(code)
+
+    while context.worklist:
+        code = context.worklist.pop()
+        func_id = context.code_to_func[code]
+        lowered = _lower_one(code, func_id, context)
+        context.functions[lowered.id] = lowered
 
         for const in code.co_consts:
-            if isinstance(const, types.CodeType) and const not in seen_code:
-                worklist.append(const)
-                seen_code.add(const)
+            if isinstance(const, types.CodeType):
+                context.enqueue(const)
         
-    _fixup_constants(functions, code_to_func)
+    _fixup_constants(context.functions, context.code_to_func)
     
     return TracedProgram(
         entry_function = 0,
-        functions = functions,
+        functions = context.functions,
     )
 
 def _lower_one(
         code: types.CodeType,
         id: FuncId,
-        live_globals: dict[str, object] | None = None,
-        live_builtins: dict[str, object] | None = None,
+        program_context: ProgramLoweringContext,
     ) -> TracedFunction:
     context = LoweringContext(code=code, func=decode(code))
 
@@ -68,8 +90,8 @@ def _lower_one(
     context.consts = _build_consts(context)
     context.globals, context.global_map = _build_globals(
         context,
-        live_globals or {},
-        live_builtins or {},
+        program_context.live_globals or {},
+        program_context.live_builtins or {},
     )
 
     # Determine locals layout and stack depth for each block.
@@ -129,7 +151,7 @@ def _build_consts(
         ))
     return consts
 
-    
+
 def _build_function_params(
         context: LoweringContext,
     ) -> list[FunctionParam]:
@@ -265,4 +287,3 @@ def _fixup_constants(
         
         if changed:
             func.consts = tuple(new_consts)
-

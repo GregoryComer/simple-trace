@@ -169,9 +169,10 @@ def test_interpreter_runs_call_ex_with_star_args() -> None:
         entry_function = func.id,
         functions = { func.id: func },)
 
-    interp = Interpreter(program)
+    callee_fn = lambda x, y: x + y
+    interp = Interpreter(program, allowed_callables=(callee_fn,))
 
-    assert interp.run_entry((lambda x, y: x + y, (2, 3))) == 5
+    assert interp.run_entry((callee_fn, (2, 3))) == 5
 
 
 def test_interpreter_runs_call_ex_with_star_args_and_kwargs() -> None:
@@ -214,9 +215,9 @@ def test_interpreter_runs_call_ex_with_star_args_and_kwargs() -> None:
         functions = {func.id: func},
     )
 
-    interp = Interpreter(program)
-
     def combine(x, y, *, scale=1):
         return (x + y) * scale
+
+    interp = Interpreter(program, allowed_callables=(combine,))
 
     assert interp.run_entry((combine, (2, 3), {"scale": 4})) == 20
