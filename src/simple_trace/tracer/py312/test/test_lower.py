@@ -5,13 +5,14 @@ from dataclasses import replace
 from simple_trace.interpreter import Interpreter, InterpreterTrap
 from simple_trace.ir.block import Branch, Jump, Return
 from simple_trace.ir.ids import FuncId
-from simple_trace.ir.ir import ConstKind, Global, GlobalSource, ParameterKind, TracedProgram
+from simple_trace.ir.ir import ConstKind, Global, GlobalSource, ParameterKind
 from simple_trace.ir.op import BinaryOpKind, BinaryOpPayload, CompareOpKind, CompareOpPayload, ConstPayload, GlobalPayload, Op, OpId, OpKind
 from simple_trace.tracer.py312.block_analysis import EntryState, GlobalToken, KnownValue
 from simple_trace.tracer.py312.block_lowering import FrameState, _materialize_consts_and_globals
 from simple_trace.tracer.py312.context import LoweringContext
 from simple_trace.tracer.py312.decode import decode
 from simple_trace.tracer.py312.lower import lower
+from simple_trace.tracer.type_exprs import TracedProgram1
 
 import dis
 from pprint import pp
@@ -529,7 +530,7 @@ def test_lower_and_interpret_builtin_call_returns_result() -> None:
         return abs(x)
 
     func = _lower(call_helper)
-    program = TracedProgram(
+    program = TracedProgram1(
         entry_function=func.id,
         functions={func.id: func},
     )
@@ -579,7 +580,7 @@ def test_lower_and_interpret_plain_attribute_read_returns_result() -> None:
     )
 
     func = _lower(read_attr)
-    program = TracedProgram(
+    program = TracedProgram1(
         entry_function=func.id,
         functions={func.id: func},
     )
@@ -629,7 +630,7 @@ def test_lower_and_interpret_fast_self_method_call_returns_result() -> None:
     )
 
     func = _lower(call_method)
-    program = TracedProgram(
+    program = TracedProgram1(
         entry_function=func.id,
         functions={func.id: func},
     )
@@ -1448,7 +1449,7 @@ def test_lower_and_interpret_traced_global_python_helper_call_returns_result() -
         helper_program.functions[helper_program.entry_function],
         id=FuncId(1),
     )
-    program = TracedProgram(
+    program = TracedProgram1(
         entry_function=call_func.id,
         functions={
             call_func.id: call_func,

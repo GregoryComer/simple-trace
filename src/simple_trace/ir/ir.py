@@ -1,13 +1,12 @@
 from dataclasses import dataclass, field
 from enum import IntFlag, StrEnum
 import types
-from typing import Any, Literal
-
-from simple_trace.tracer.type_exprs import TracerType
+from typing import Any, Literal, Never
 
 from .block import Block
-from .ids import BlockId, ConstId, FuncId, GlobalId, ValueId
+from .ids import BlockId, ConstId, FuncId, GlobalId, TypeId, ValueId
 from .provenance import SourceRange
+from .type_exprs import TypeExpr
 from .types import IRType
 
 class ParameterKind(StrEnum):
@@ -120,11 +119,16 @@ class TracedFunction:
     source_range: SourceRange | None = None
     consts: tuple[Constant, ...] = ()
     globals: tuple[Global, ...] = ()
-    value_types: dict[ValueId, TracerType] = field(default_factory=dict)
+    value_types: dict[ValueId, TypeExpr[TypeId, Never]] = field(default_factory=dict)
+
+TracedFunction = TracedFunction2
 
 
 @dataclass(frozen=True, slots=True)
-class TracedProgram:
+class TracedProgram2:
     """ Top-level type for a traced program. """
     entry_function: FuncId
-    functions: dict[FuncId, TracedFunction]
+    functions: dict[FuncId, TracedFunction2]
+
+
+TracedProgram = TracedProgram2

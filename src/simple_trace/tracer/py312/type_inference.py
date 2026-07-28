@@ -1,9 +1,8 @@
 from simple_trace.ir.block import Block, BlockTarget, Branch, Jump, Return, Trap
 from simple_trace.ir.ids import BlockId, ValueId
-from simple_trace.ir.ir import TracedFunction
 from simple_trace.ir.op import Op
 from simple_trace.ir.type_exprs import merge_type_expr
-from simple_trace.tracer.type_exprs import TracerType
+from simple_trace.tracer.type_exprs import TracedFunction1, TracerType
 
 from collections import deque
 import functools
@@ -11,12 +10,12 @@ import functools
 type PredsDict = dict[BlockId, list[tuple[BlockId, BlockTarget]]]
 
 
-def infer_types(func: TracedFunction) -> dict[ValueId, TracerType]:
+def infer_types(func: TracedFunction1) -> dict[ValueId, TracerType]:
     """
     Generate type metadata for a given traced function.
     """
 
-    types: dict[ValueId, TracedFunction] = {}
+    types: dict[ValueId, TracerType] = {}
     preds = _find_predecessors(func)
     worklist: set[BlockId] = { func.entry_block }
     visited: set[BlockId] = set()
@@ -44,7 +43,7 @@ def infer_types(func: TracedFunction) -> dict[ValueId, TracerType]:
     return types
 
 
-def _find_predecessors(func: TracedFunction) -> PredsDict:
+def _find_predecessors(func: TracedFunction1) -> PredsDict:
     """
     Build a map of predecessors for each block. Returns a dict keyed by target BlockId, where the
     value is a list of (source BlockId, BlockTarget).

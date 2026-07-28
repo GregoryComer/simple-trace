@@ -1,9 +1,10 @@
 from simple_trace.interpreter import Interpreter
 from simple_trace.ir.block import Block, Return
 from simple_trace.ir.ids import BlockId, FuncId, OpId, ValueId
-from simple_trace.ir.ir import FunctionParam, ParameterKind, TracedFunction, TracedProgram
+from simple_trace.ir.ir import FunctionParam, ParameterKind
 from simple_trace.ir.op import Op, OpKind
 from simple_trace.tracer.py312.lower import lower
+from simple_trace.tracer.type_exprs import TracedFunction1, TracedProgram1
 
 
 def _builtins_dict(fn):
@@ -137,7 +138,7 @@ def test_interpreter_runs_call_ex_with_star_args() -> None:
     args_pack = ValueId(1)
     result = ValueId(2)
 
-    func = TracedFunction(
+    func = TracedFunction1(
         id=FuncId(0),
         qualname="call_ex_star_args",
         filename=None,
@@ -165,7 +166,7 @@ def test_interpreter_runs_call_ex_with_star_args() -> None:
         ),
     )
     
-    program = TracedProgram(
+    program = TracedProgram1(
         entry_function = func.id,
         functions = { func.id: func },)
 
@@ -181,7 +182,7 @@ def test_interpreter_runs_call_ex_with_star_args_and_kwargs() -> None:
     kwargs_pack = ValueId(2)
     result = ValueId(3)
 
-    func = TracedFunction(
+    func = TracedFunction1(
         id=FuncId(0),
         qualname="call_ex_star_args_kwargs",
         filename=None,
@@ -210,7 +211,7 @@ def test_interpreter_runs_call_ex_with_star_args_and_kwargs() -> None:
         ),
     )
 
-    program = TracedProgram(
+    program = TracedProgram1(
         entry_function = func.id,
         functions = {func.id: func},
     )

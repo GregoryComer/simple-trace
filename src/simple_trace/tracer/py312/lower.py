@@ -8,9 +8,10 @@ from simple_trace.tracer.py312.context import LoweringContext
 from simple_trace.tracer.py312.block_analysis import build_localsplus_layout, find_entry_states
 from simple_trace.tracer.py312.block_lowering import FrameState, lower_block
 from simple_trace.tracer.py312.type_inference import infer_types
+from simple_trace.tracer.type_exprs import TracedFunction1, TracedProgram1
 
 from ...ir.block import Block
-from ...ir.ir import ConstKind, Constant, FunctionParam, Global, GlobalSource, ParameterKind, TracedFunction, TracedProgram
+from ...ir.ir import ConstKind, Constant, FunctionParam, Global, GlobalSource, ParameterKind
 from .decode import decode
 
 
@@ -19,7 +20,7 @@ class ProgramLoweringContext:
     live_globals: dict[str, object]
     live_builtins: dict[str, object]
 
-    functions: dict[FuncId, TracedFunction] = field(default_factory=dict)
+    functions: dict[FuncId, TracedFunction1] = field(default_factory=dict)
     code_to_func: dict[types.CodeType, FuncId] = field(default_factory=dict)
     worklist: list[types.CodeType] = field(default_factory=list)
 
@@ -44,7 +45,7 @@ def lower(
         code: types.CodeType,
         live_globals: dict[str, object] | None = None,
         live_builtins: dict[str, object] | None = None,
-    ) -> TracedProgram:
+    ) -> TracedProgram1:
     context = ProgramLoweringContext(live_globals, live_builtins)
 
     context.enqueue(code)
@@ -61,7 +62,7 @@ def lower(
         
     _fixup_constants(context.functions, context.code_to_func)
     
-    return TracedProgram(
+    return TracedProgram1(
         entry_function = 0,
         functions = context.functions,
     )
@@ -70,7 +71,7 @@ def _lower_one(
         code: types.CodeType,
         id: FuncId,
         program_context: ProgramLoweringContext,
-    ) -> TracedFunction:
+    ) -> TracedFunction1:
     context = LoweringContext(code=code, func=decode(code))
 
     # Determine the localsplus array layout
@@ -126,7 +127,7 @@ def _lower_one(
     for i in range(len(lowered_blocks)):
         blocks.append(lowered_blocks[i])
         
-    func = TracedFunction(
+    func = TracedFunction1(
         id=id,
         qualname=context.func.qualname,
         filename=context.func.filename,
@@ -267,7 +268,7 @@ def _build_globals(
     ), mapping
 
 def _fixup_constants(
-    functions: dict[FuncId, TracedFunction], 
+    functions: dict[FuncId, TracedFunction1],
     code_to_func: dict[types.CodeType, FuncId]
 ) -> None:
     # Replace code objects in the constants table with references

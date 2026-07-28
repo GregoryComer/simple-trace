@@ -14,8 +14,6 @@ from simple_trace.ir.ir import (
     Global,
     GlobalSource,
     ParameterKind,
-    TracedFunction,
-    TracedProgram,
 )
 from simple_trace.ir.op import (
     AttrPayload,
@@ -32,6 +30,7 @@ from simple_trace.ir.op import (
     OpKind,
     UnpackExPayload,
 )
+from simple_trace.tracer.type_exprs import TracedFunction1, TracedProgram1
 
 """
 Test interpreter. Note that this interpreter exists primarily for progressive testing 
@@ -52,7 +51,7 @@ class _Cell:
 
 @dataclass(slots=True)
 class _Frame:
-    func: TracedFunction
+    func: TracedFunction1
     values: dict[ValueId, Any]
     cells: list[_Cell]
     block_id: BlockId
@@ -62,7 +61,7 @@ class _Frame:
 @dataclass(slots=True)
 class _InterpretedFunction:
     interpreter: Interpreter
-    func: TracedFunction
+    func: TracedFunction1
     closure: tuple[_Cell, ...]
     pos_defaults: tuple[Any, ...]
     kw_defaults: dict[str, Any]
@@ -82,7 +81,7 @@ class _InterpretedFunction:
 class Interpreter:
     def __init__(
         self,
-        program: TracedProgram,
+        program: TracedProgram1,
         *,
         globals_env: dict[str, Any] | None = None,
         builtins_env: dict[str, Any] | None = None,
@@ -105,12 +104,12 @@ class Interpreter:
             if callable(value)
         }
 
-        self._functions_by_id: dict[FuncId, TracedFunction] = {}
-        self._functions_by_name: dict[str, TracedFunction] = {}
+        self._functions_by_id: dict[FuncId, TracedFunction1] = {}
+        self._functions_by_name: dict[str, TracedFunction1] = {}
         self._blocks_by_func: dict[FuncId, dict[BlockId, Block]] = {}
         self._consts_by_func: dict[FuncId, dict[ConstId, Any]] = {}
         self._globals_by_func: dict[FuncId, dict[GlobalId, Global]] = {}
-        self._lowered_code_by_code: dict[types.CodeType, TracedFunction] = {}
+        self._lowered_code_by_code: dict[types.CodeType, TracedFunction1] = {}
         self._next_dynamic_func_id = 0
 
         for func in program.functions.values():
@@ -135,7 +134,7 @@ class Interpreter:
 
     def _call_function(
         self,
-        func: TracedFunction,
+        func: TracedFunction1,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         *,
@@ -153,7 +152,7 @@ class Interpreter:
         )
         return self._run_frame(frame)
 
-    def _register_function(self, func: TracedFunction) -> None:
+    def _register_function(self, func: TracedFunction1) -> None:
         if func.id in self._functions_by_id:
             raise ValueError(f"Duplicate function id {func.id}")
         if func.qualname in self._functions_by_name:
@@ -165,7 +164,7 @@ class Interpreter:
         self._consts_by_func[func.id] = {const.id: const.value for const in func.consts}
         self._globals_by_func[func.id] = {glob.id: glob for glob in func.globals}
 
-    def _register_dynamic_function(self, func: TracedFunction) -> TracedFunction:
+    def _register_dynamic_function(self, func: TracedFunction1) -> TracedFunction1:
         assigned = replace(func, id=FuncId(self._next_dynamic_func_id))
         self._next_dynamic_func_id += 1
 
@@ -184,7 +183,7 @@ class Interpreter:
     ) -> Any:
         return self.run_function(method_name, args, kwargs)
 
-    def _resolve_function(self, fn: FuncId | str) -> TracedFunction:
+    def _resolve_function(self, fn: FuncId | str) -> TracedFunction1:
         if isinstance(fn, str):
             try:
                 return self._functions_by_name[fn]
@@ -578,7 +577,7 @@ class Interpreter:
         self,
         callee: Any,
         args: tuple[Any, ...],
-    ) -> tuple[TracedFunction, tuple[Any, ...]] | None:
+    ) -> tuple[TracedFunction1, tuple[Any, ...]] | None:
         if isinstance(callee, types.FunctionType):
             func = self._lookup_traced_python_function(callee)
             if func is not None:
@@ -591,7 +590,7 @@ class Interpreter:
 
         return None
 
-    def _lookup_traced_python_function(self, py_func: types.FunctionType) -> TracedFunction | None:
+    def _lookup_traced_python_function(self, py_func: types.FunctionType) -> TracedFunction1 | None:
         code = py_func.__code__
         for func in self._functions_by_id.values():
             if (
@@ -667,7 +666,7 @@ class Interpreter:
             annotations=annotations,
         )
 
-    def _lower_code_object(self, code: types.CodeType) -> TracedFunction:
+    def _lower_code_object(self, code: types.CodeType) -> TracedFunction1:
         try:
             return self._lowered_code_by_code[code]
         except KeyError:
@@ -701,7 +700,7 @@ class Interpreter:
 
     def _make_cells(
         self,
-        func: TracedFunction,
+        func: TracedFunction1,
         values: dict[ValueId, Any],
         closure: tuple[_Cell, ...],
     ) -> list[_Cell]:
@@ -724,7 +723,7 @@ class Interpreter:
 
         return cells
 
-    def _cell_count(self, func: TracedFunction) -> int:
+    def _cell_count(self, func: TracedFunction1) -> int:
         max_cell = -1
 
         for param in func.params:
@@ -745,7 +744,7 @@ class Interpreter:
 
     def _bind_arguments(
         self,
-        func: TracedFunction,
+        func: TracedFunction1,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
         pos_defaults: tuple[Any, ...] = (),
