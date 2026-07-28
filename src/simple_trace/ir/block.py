@@ -49,3 +49,14 @@ class Block:
     ops: tuple[Op, ...]
     terminator: Terminator
     source_range: SourceRange | None
+
+    def successors(self) -> tuple[BlockId]:
+        match self.terminator:
+            case Branch(true_target=t, false_target=f):
+                return (t.block, f.block)
+            case Jump(target=t):
+                return (t.block,)
+            case Return():
+                return ()
+            case Trap():
+                return ()

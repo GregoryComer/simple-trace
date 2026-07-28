@@ -1,26 +1,25 @@
-from enum import StrEnum
+from enum import IntFlag, auto
 
+class IRType(IntFlag):
+    UNKNOWN = 0
 
-class IRType(StrEnum):
-    UNKNOWN = "unknown"
+    NONE = auto()
+    BOOL = auto()
+    INT = auto()
+    FLOAT = auto()
+    STR = auto()
+    BYTES = auto()
 
-    NONE = "none"
-    BOOL = "bool"
-    INT = "int"
-    FLOAT = "float"
-    STR = "str"
-    BYTES = "bytes"
+    TUPLE = auto()
+    LIST = auto()
+    DICT = auto()
+    SET = auto()
+    SLICE = auto()
+    ITERATOR = auto()
+    CELL = auto()
 
-    TUPLE = "tuple"
-    LIST = "list"
-    DICT = "dict"
-    SET = "set"
-    SLICE = "slice"
-    ITERATOR = "iterator"
-    CELL = "cell"
-
-    PY_OBJ = "py_obj"
-    CALLABLE = "callable"
-    TYPE_OBJ = "type_obj"
-    EXTERN_OBJ = "extern_obj"
-    TENSOR_LIKE = "tensor_like"
+    PY_OBJ = auto()
+    CALLABLE = auto()
+    TYPE_OBJ = auto()
+    EXTERN_OBJ = auto()
+    TENSOR_LIKE = auto()

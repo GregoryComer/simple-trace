@@ -33,6 +33,10 @@ from simple_trace.ir.op import (
     UnpackExPayload,
 )
 
+"""
+Test interpreter. Note that this interpreter exists primarily for progressive testing 
+of the IR. The output IR must be interpretable by a standalone runtime.
+"""
 
 class InterpreterTrap(RuntimeError):
     pass

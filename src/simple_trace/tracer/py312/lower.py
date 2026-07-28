@@ -7,6 +7,7 @@ from simple_trace.ir.ids import FuncId, GlobalId
 from simple_trace.tracer.py312.context import LoweringContext
 from simple_trace.tracer.py312.block_analysis import build_localsplus_layout, find_entry_states
 from simple_trace.tracer.py312.block_lowering import FrameState, lower_block
+from simple_trace.tracer.py312.type_inference import infer_types
 
 from ...ir.block import Block
 from ...ir.ir import ConstKind, Constant, FunctionParam, Global, GlobalSource, ParameterKind, TracedFunction, TracedProgram
@@ -125,7 +126,7 @@ def _lower_one(
     for i in range(len(lowered_blocks)):
         blocks.append(lowered_blocks[i])
         
-    return TracedFunction(
+    func = TracedFunction(
         id=id,
         qualname=context.func.qualname,
         filename=context.func.filename,
@@ -138,6 +139,9 @@ def _lower_one(
         consts=tuple(context.consts),
         globals=context.globals,
     )
+
+    func.value_types = infer_types(func)
+    return func
 
 def _build_consts(
     context: LoweringContext,

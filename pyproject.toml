@@ -15,6 +15,7 @@ classifiers = [
   "Programming Language :: Python :: 3.12",
   "Programming Language :: C++",
 ]
+dependencies = ["numpy", "torch"]
 
 [tool.scikit-build]
 build-dir = "build/{wheel_tag}"
@@ -23,3 +24,8 @@ cmake.version = ">=3.20"
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+]

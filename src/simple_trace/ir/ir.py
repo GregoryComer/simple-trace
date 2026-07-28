@@ -1,7 +1,9 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntFlag, StrEnum
 import types
 from typing import Any, Literal
+
+from simple_trace.tracer.type_exprs import TracerType
 
 from .block import Block
 from .ids import BlockId, ConstId, FuncId, GlobalId, ValueId
@@ -118,6 +120,7 @@ class TracedFunction:
     source_range: SourceRange | None = None
     consts: tuple[Constant, ...] = ()
     globals: tuple[Global, ...] = ()
+    value_types: dict[ValueId, TracerType] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

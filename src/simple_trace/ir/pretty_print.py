@@ -8,6 +8,7 @@ from .ids import BlockId, ConstId, ValueId
 from .ir import Constant, FunctionFlags, FunctionParam, TracedFunction, TracedProgram
 from .op import BinaryOpKind, BinaryOpPayload, CallPayload, ConstPayload, ContainsPayload, Op
 from .provenance import SourcePosition, SourceRange
+from .types import IRType
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,7 +110,7 @@ def _format_function_header(func: TracedFunction, ctx: _FormatContext) -> str:
 def _format_function_param(param: FunctionParam, ctx: _FormatContext) -> str:
     name = _format_value(param.id, ctx)
     if ctx.options.show_types:
-        return f"{name}: {param.type.value}"
+        return f"{name}: {_format_type(param.type)}"
     return name
 
 
@@ -136,7 +137,7 @@ def _format_block(block: Block, ctx: _FormatContext) -> list[str]:
 def _format_block_param(param: BlockParam, ctx: _FormatContext) -> str:
     name = _format_value(param.id, ctx)
     if ctx.options.show_types:
-        return f"{name}: {param.type.value}"
+        return f"{name}: {_format_type(param.type)}"
     return name
 
 
@@ -231,6 +232,13 @@ def _format_flags(flags: FunctionFlags) -> str:
         if flags & flag:
             parts.append(flag.name.lower())
     return "|".join(parts) if parts else "none"
+
+
+def _format_type(type_: IRType) -> str:
+    if type_ == IRType.UNKNOWN:
+        return "unknown"
+    parts = [flag.name.lower() for flag in IRType if flag is not IRType.UNKNOWN and flag in type_]
+    return "|".join(parts) if parts else "unknown"
 
 
 def _format_source_range(source_range: SourceRange) -> str:
