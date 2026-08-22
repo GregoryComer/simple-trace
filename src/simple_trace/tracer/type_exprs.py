@@ -32,6 +32,11 @@ class TracedFunction1:
     globals: tuple[Global, ...] = ()
     value_types: dict[ValueId, TracerType] = field(default_factory=dict)
 
+    def param_types(self) -> tuple[TracerType, ...]:
+        return tuple(
+            self.value_types.get(param.value, ir_type_exprs.Bottom) for param in self.params
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class TracedProgram1:

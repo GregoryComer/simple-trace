@@ -247,11 +247,14 @@ def _build_globals(
     def build_global(index: int) -> Global:
         name = code.co_names[index]
         source: GlobalSource | None = None
+        obj: object | None = None
 
         if name in live_globals:
             source = GlobalSource.GLOBAL
+            obj = live_globals[name]
         elif name in live_builtins:
             source = GlobalSource.BUILTIN
+            obj = live_builtins[name]
         else:
             raise NotImplementedError(f"Unresolved builtin {name}.")
         
@@ -260,7 +263,8 @@ def _build_globals(
         return Global(
             id=global_id,
             name=name,
-            source=source
+            source=source,
+            live=obj,
         )
     
     return tuple(

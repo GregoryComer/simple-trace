@@ -1,10 +1,16 @@
 from dataclasses import dataclass
+import types
 
 from .ids import ValueId
 
 
 @dataclass(frozen=True, slots=True)
 class Any:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class Bottom:
     pass
 
 
@@ -30,14 +36,23 @@ class Callable[R, C]:
 
 @dataclass(frozen=True, slots=True)
 class CallableRef[C]:
-    candidates: frozenset[C]
+    callable: C
     bound_self: ValueId | None
 
 
-type TypeExpr[R, C] = Any | InstanceOf[R] | ClassObject[R] | Union[R, C] | Callable[R, C] | CallableRef[C]
+@dataclass(frozen=True, slots=True)
+class ModuleRef:
+    module: types.ModuleType
+
+
+type TypeExpr[R, C] = Any | Bottom | InstanceOf[R] | ClassObject[R] | Union[R, C] | Callable[R, C] | CallableRef[C] | ModuleRef
 
 
 def merge_type_expr[R, C](a: "TypeExpr[R, C]", b: "TypeExpr[R, C]") -> "TypeExpr[R, C]":
+    if isinstance(a, Bottom):
+        return b
+    if isinstance(b, Bottom):
+        return a
     if isinstance(a, Any) or isinstance(b, Any):
         return Any()
     return _rebuild(list(_flatten(a)) + list(_flatten(b)))
@@ -55,15 +70,12 @@ def _flatten[R, C](expr: "TypeExpr[R, C]") -> tuple["TypeExpr[R, C]", ...]:
 
 def _rebuild[R, C](members: list["TypeExpr[R, C]"]) -> "TypeExpr[R, C]":
     deduped: list["TypeExpr[R, C]"] = []
-    merged_ref: CallableRef[C] | None = None
     merged_callable: Callable[R, C] | None = None
 
     for member in members:
         match member:
             case Any():
                 return Any()
-            case CallableRef():
-                merged_ref = member if merged_ref is None else _merge_callable_refs(merged_ref, member)
             case Callable(returns=returns):
                 merged_callable = (
                     member
@@ -76,14 +88,7 @@ def _rebuild[R, C](members: list["TypeExpr[R, C]"]) -> "TypeExpr[R, C]":
 
     if merged_callable is not None:
         deduped.append(merged_callable)
-    if merged_ref is not None:
-        deduped.append(merged_ref)
 
     if len(deduped) == 1:
         return deduped[0]
     return Union(tuple(deduped))
-
-
-def _merge_callable_refs[C](a: "CallableRef[C]", b: "CallableRef[C]") -> "CallableRef[C]":
-    bound_self = a.bound_self if a.bound_self == b.bound_self else None
-    return CallableRef(a.candidates | b.candidates, bound_self)

@@ -95,6 +95,7 @@ class Global:
     id: GlobalId
     name: str
     source: GlobalSource   # global or builtin
+    live: object
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,7 +105,7 @@ class CellInit:
 
 
 @dataclass(slots=True)
-class TracedFunction:
+class TracedFunction2:
     """ Represents a traced python function. """
     id: FuncId
     qualname: str
