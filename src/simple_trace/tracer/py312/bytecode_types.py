@@ -1,5 +1,7 @@
 from dataclasses import dataclass
 
+from simple_trace.ir.ids import BlockId
+
 from .instr import DecodedInstruction
 from ...ir.provenance import SourceRange
 
@@ -17,7 +19,7 @@ class BytecodeBlock:
 
     instructions: tuple[DecodedInstruction, ...]
 
-    successors: tuple[int, ...] = ()
+    successors: tuple[BlockId, ...] = ()
     source_range: SourceRange | None = None
 
 

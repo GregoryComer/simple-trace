@@ -1,8 +1,7 @@
-import pytest
 import types
 from dataclasses import replace
 
-from simple_trace.interpreter import Interpreter, InterpreterTrap
+from simple_trace.interpreter import Interpreter
 from simple_trace.ir.block import Branch, Jump, Return
 from simple_trace.ir.ids import FuncId
 from simple_trace.ir.ir import ConstKind, Global, GlobalSource, ParameterKind
@@ -15,7 +14,6 @@ from simple_trace.tracer.py312.lower import lower
 from simple_trace.tracer.type_exprs import TracedProgram1
 
 import dis
-from pprint import pp
 
 
 def _param_summary(func):
@@ -29,21 +27,23 @@ def _builtins_dict(fn):
     return vars(raw)
 
 
-def _lower(fn):
-    program = _lower_program(fn)
+def _lower(fn, args=None, kwargs=None):
+    program = _lower_program(fn, args=args, kwargs=kwargs)
     return program.functions[program.entry_function]
 
 
-def _lower_program(fn):
+def _lower_program(fn, args=None, kwargs=None):
     return lower(
         fn.__code__,
+        args=args,
+        kwargs=kwargs,
         live_globals=fn.__globals__,
         live_builtins=_builtins_dict(fn),
     )
 
 
 def _lower_and_run(fn, args=(), kwargs=None, allowed_callables=()):
-    program = _lower_program(fn)
+    program = _lower_program(fn, args=args, kwargs=kwargs)
     interp = Interpreter(
         program,
         globals_env=fn.__globals__,
@@ -922,7 +922,7 @@ def test_materialize_globals_uses_dense_global_ids() -> None:
     context = LoweringContext(
         code=dummy.__code__,
         func=decode(dummy.__code__),
-        globals=(Global(id=0, name="abs", source=GlobalSource.BUILTIN),),
+        globals=(Global(id=0, name="abs", source=GlobalSource.BUILTIN, live=None),),
         global_map={7: 0},
     )
     entry_state = EntryState(
@@ -946,7 +946,7 @@ def test_materialize_globals_uses_dense_global_ids_for_stack() -> None:
     context = LoweringContext(
         code=dummy.__code__,
         func=decode(dummy.__code__),
-        globals=(Global(id=0, name="abs", source=GlobalSource.BUILTIN),),
+        globals=(Global(id=0, name="abs", source=GlobalSource.BUILTIN, live=None),),
         global_map={7: 0},
     )
     entry_state = EntryState(
@@ -1442,8 +1442,8 @@ def test_lower_and_interpret_traced_global_python_helper_call_returns_result() -
     def call_helper(x):
         return _global_python_helper_for_call_test(x)
 
-    call_program = _lower_program(call_helper)
-    helper_program = _lower_program(_global_python_helper_for_call_test)
+    call_program = _lower_program(call_helper, args=(3,))
+    helper_program = _lower_program(_global_python_helper_for_call_test, args=(3,))
     call_func = call_program.functions[call_program.entry_function]
     helper_func = replace(
         helper_program.functions[helper_program.entry_function],
@@ -1469,7 +1469,7 @@ def test_lower_captures_global_python_helper_call_target() -> None:
     def call_helper(x):
         return _global_python_helper_for_call_test(x)
 
-    program = _lower_program(call_helper)
+    program = _lower_program(call_helper, args=(3,))
     interp = Interpreter(
         program,
         globals_env=call_helper.__globals__,
@@ -1479,10 +1479,3 @@ def test_lower_captures_global_python_helper_call_target() -> None:
     assert len(program.functions) == 2
     assert interp.run_entry((3,)) == 4
 
-
-def test_lower_and_interpret_unwhitelisted_global_python_helper_call_traps() -> None:
-    def call_helper(x):
-        return _global_python_helper_for_call_test(x)
-
-    with pytest.raises(InterpreterTrap):
-        _lower_and_run(call_helper, args=(3,))

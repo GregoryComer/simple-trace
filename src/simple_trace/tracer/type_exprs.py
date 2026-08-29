@@ -14,8 +14,8 @@ type TracerType = ir_type_exprs.TypeExpr[type, types.FunctionType]
 @dataclass(slots=True)
 class TracedFunction1:
     """
-    Traced function during the early tracing/lowering. Holds references
-    to live Python types and values.
+    Traced function during the tracing/lowering. Holds references to live Python types 
+    and values.
     """
     id: FuncId
     qualname: str
@@ -34,7 +34,7 @@ class TracedFunction1:
 
     def param_types(self) -> tuple[TracerType, ...]:
         return tuple(
-            self.value_types.get(param.value, ir_type_exprs.Bottom) for param in self.params
+            self.value_types.get(param.id, ir_type_exprs.Bottom()) for param in self.params
         )
 
 

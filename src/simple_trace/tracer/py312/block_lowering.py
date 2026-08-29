@@ -3,7 +3,7 @@ import copy
 
 from simple_trace.ir.block import Block, BlockParam, BlockTarget, Branch, Jump, Return, Terminator
 from simple_trace.ir.ir import ConstKind
-from simple_trace.ir.op import AttrPayload, BinaryOpPayload, CallPayload, CellPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, GlobalPayload, Op, OpKind, UnpackExPayload
+from simple_trace.ir.op import AttrPayload, BinaryOpKind, BinaryOpPayload, CallPayload, CellPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, GlobalPayload, Op, OpKind, UnpackExPayload
 from simple_trace.tracer.py312.block_analysis import ConstToken, EntrySlot, EntryState, GlobalToken, KnownValue, SlotKind
 from simple_trace.tracer.py312.bytecode_types import BytecodeBlock
 from simple_trace.tracer.py312.context import CellSlotRef, LoweringContext
@@ -37,8 +37,8 @@ class FrameState:
     ) -> "FrameState":
         """ Bind concrete block args to their corresponding slots. """
 
-        locals: list[ValueId | None] = copy.copy(previous.locals)
-        stack: list[ValueId] = copy.copy(previous.stack)
+        locals: list[SlotBinding] = copy.copy(previous.locals)
+        stack: list[SlotBinding] = copy.copy(previous.stack)
 
         if len(previous.stack) != len(entry_state.stack):
             raise RuntimeError("Stack size doesn't match analysis.")

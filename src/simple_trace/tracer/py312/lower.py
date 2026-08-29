@@ -1,18 +1,26 @@
 import inspect
 import types
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 
-from simple_trace.ir.ids import FuncId, GlobalId
+from simple_trace.ir.ids import FuncId, GlobalId, ValueId
+from simple_trace.ir.type_exprs import CallableRef
 from simple_trace.tracer.py312.context import LoweringContext
 from simple_trace.tracer.py312.block_analysis import build_localsplus_layout, find_entry_states
 from simple_trace.tracer.py312.block_lowering import FrameState, lower_block
-from simple_trace.tracer.py312.type_inference import infer_types
-from simple_trace.tracer.type_exprs import TracedFunction1, TracedProgram1
+from simple_trace.tracer.py312.type_inference import infer_types, resolve_live_object_type
+from simple_trace.tracer.type_exprs import TracedFunction1, TracedProgram1, TracerType
 
 from ...ir.block import Block
 from ...ir.ir import ConstKind, Constant, FunctionParam, Global, GlobalSource, ParameterKind
 from .decode import decode
+
+
+class WorklistEntry(NamedTuple):
+    id: FuncId
+    args: tuple[TracerType, ...] | None
+    kwargs: dict[str, TracerType] | None
 
 
 @dataclass(slots=True)
@@ -21,49 +29,70 @@ class ProgramLoweringContext:
     live_builtins: dict[str, object]
 
     functions: dict[FuncId, TracedFunction1] = field(default_factory=dict)
+    code: dict[FuncId, types.CodeType] = field(default_factory=dict)
     code_to_func: dict[types.CodeType, FuncId] = field(default_factory=dict)
-    worklist: list[types.CodeType] = field(default_factory=list)
+    worklist: list[WorklistEntry] = field(default_factory=list)
 
     next_func_id: int = 0
 
-    def enqueue(self, code: types.CodeType) -> FuncId:
+    def enqueue(
+        self,
+        code: types.CodeType,
+        args: tuple[TracerType, ...] | None = None,
+        kwargs: dict[str, TracerType] | None = None,
+    ) -> FuncId:
         id = self.code_to_func.get(code, None)
 
         if id is None:
             id = self.take_func_id()
+            self.code[id] = code
             self.code_to_func[code] = id
-            self.worklist.append(code)
+            self.worklist.append((id, args, kwargs))
 
         return id
 
-    def take_func_id(self) -> int:
+    def take_func_id(self) -> FuncId:
         id = self.next_func_id
         self.next_func_id += 1
         return id
 
 def lower(
         code: types.CodeType,
+        args: tuple[object, ...] | None = None,
+        kwargs: dict[str, object] | None = None,
         live_globals: dict[str, object] | None = None,
         live_builtins: dict[str, object] | None = None,
     ) -> TracedProgram1:
     context = ProgramLoweringContext(live_globals, live_builtins)
 
-    context.enqueue(code)
+    arg_types = tuple(
+        resolve_live_object_type(obj) for obj in args
+    ) if args is not None else None
+    kwarg_types = {
+        k:resolve_live_object_type(v) for k,v in kwargs.items()
+    } if kwargs is not None else None
+
+    context.enqueue(code, arg_types, kwarg_types)
 
     while context.worklist:
-        code = context.worklist.pop()
-        func_id = context.code_to_func[code]
-        lowered = _lower_one(code, func_id, context)
+        func_id, args, kwargs = context.worklist.pop()
+        code = context.code[func_id]
+        lowered = _lower_one(code, func_id, context, args, kwargs)
         context.functions[lowered.id] = lowered
 
         for const in code.co_consts:
             if isinstance(const, types.CodeType):
                 context.enqueue(const)
+
+        # TODO Handle args
+        for value_type in lowered.value_types.values():
+            if isinstance(value_type, CallableRef):
+                context.enqueue(value_type.callable.__code__)
         
     _fixup_constants(context.functions, context.code_to_func)
     
     return TracedProgram1(
-        entry_function = 0,
+        entry_function = FuncId(0),
         functions = context.functions,
     )
 
@@ -71,6 +100,8 @@ def _lower_one(
         code: types.CodeType,
         id: FuncId,
         program_context: ProgramLoweringContext,
+        args: tuple[TracerType, ...] | None,
+        kwargs: dict[str, TracerType] | None,
     ) -> TracedFunction1:
     context = LoweringContext(code=code, func=decode(code))
 
@@ -79,7 +110,7 @@ def _lower_one(
 
     # Create values for locals (co_varnames)
     params = _build_function_params(context)
-    locals = [None] * context.code.co_nlocals
+    locals: list[ValueId | None] = [None] * context.code.co_nlocals
     for i, param in enumerate(params):
         locals[i] = param.id
 
@@ -141,7 +172,7 @@ def _lower_one(
         globals=context.globals,
     )
 
-    func.value_types = infer_types(func)
+    infer_types(func, args, kwargs)
     return func
 
 def _build_consts(

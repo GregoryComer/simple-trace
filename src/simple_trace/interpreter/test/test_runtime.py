@@ -14,9 +14,11 @@ def _builtins_dict(fn):
     return vars(raw)
 
 
-def _lower(fn):
+def _lower(fn, args=None, kwargs=None):
     return lower(
         fn.__code__,
+        args=args,
+        kwargs=kwargs,
         live_globals=fn.__globals__,
         live_builtins=_builtins_dict(fn),
     )
@@ -26,7 +28,7 @@ def test_interpreter_runs_branchless_add() -> None:
     def forward(x):
         return x + x
 
-    traced = _lower(forward)
+    traced = _lower(forward, args=(3,))
     interp = Interpreter(traced)
 
     assert interp.run_entry((3,)) == 6
@@ -39,7 +41,7 @@ def test_interpreter_runs_simple_branch() -> None:
             return 1
         return 2
 
-    traced = _lower(choose_const)
+    traced = _lower(choose_const, args=(True,))
     interp = Interpreter(traced)
 
     assert interp.run_entry((True,)) == 1
@@ -55,7 +57,7 @@ def test_interpreter_runs_while_accumulator() -> None:
             i = i + 1
         return total
 
-    traced = _lower(accumulate)
+    traced = _lower(accumulate, args=(0,))
     interp = Interpreter(traced)
 
     assert interp.run_entry((0,)) == 0
@@ -67,7 +69,7 @@ def test_interpreter_binds_varargs_and_kwargs() -> None:
     def signature(a, /, b, *args, c, **kwargs):
         return b
 
-    traced = _lower(signature)
+    traced = _lower(signature, args=(1, 2, 3, 4), kwargs={"c": 5, "extra": 9})
     interp = Interpreter(traced)
 
     assert interp.run_entry((1, 2, 3, 4), {"c": 5, "extra": 9}) == 2
@@ -79,7 +81,7 @@ def test_interpreter_distinguishes_none_checks_from_truthiness() -> None:
             return x
         return 0
 
-    traced = _lower(maybe_value)
+    traced = _lower(maybe_value, args=(0,))
     interp = Interpreter(traced, globals_env=globals(), builtins_env=_builtins_dict(maybe_value))
 
     assert interp.run_entry(args=(0,), kwargs={}) == 0
@@ -93,7 +95,7 @@ def test_interpreter_is_not_none_guard_has_correct_branch_polarity() -> None:
             return 1
         return 2
 
-    traced = _lower(maybe_flag)
+    traced = _lower(maybe_flag, args=(None,))
     interp = Interpreter(
         traced,
         globals_env=maybe_flag.__globals__,
@@ -112,7 +114,7 @@ def test_interpreter_reads_frozen_global_binding() -> None:
     def read_global():
         return G_INTERPRETER_TEST
 
-    traced = _lower(read_global)
+    traced = _lower(read_global, args=())
     interp = Interpreter(
         traced,
         globals_env=read_global.__globals__,
@@ -127,7 +129,7 @@ def test_interpreter_runs_unpack_sequence_sum() -> None:
         a, b = pair
         return a + b
 
-    traced = _lower(unpack_sum)
+    traced = _lower(unpack_sum, args=((2, 3),))
     interp = Interpreter(traced)
 
     assert interp.run_entry(((2, 3),)) == 5

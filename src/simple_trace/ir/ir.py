@@ -112,7 +112,7 @@ class TracedFunction2:
     filename: str | None
     firstlineno: int | None
     entry_block: BlockId
-    params: tuple[FunctionParam, ...]
+    params: tuple[FunctionParam, ...] # Must match python ordering
     blocks: tuple[Block, ...]
     freevars: tuple[str, ...] = ()
     cellvars: tuple[str, ...] = ()
