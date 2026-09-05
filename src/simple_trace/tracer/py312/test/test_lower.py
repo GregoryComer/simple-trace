@@ -4,14 +4,14 @@ from dataclasses import replace
 from simple_trace.interpreter import Interpreter
 from simple_trace.ir.block import Branch, Jump, Return
 from simple_trace.ir.ids import FuncId
-from simple_trace.ir.ir import ConstKind, Global, GlobalSource, ParameterKind
+from simple_trace.ir.ir import ConstKind, GlobalSource, ParameterKind
 from simple_trace.ir.op import BinaryOpKind, BinaryOpPayload, CompareOpKind, CompareOpPayload, ConstPayload, GlobalPayload, Op, OpId, OpKind
 from simple_trace.tracer.py312.block_analysis import EntryState, GlobalToken, KnownValue
 from simple_trace.tracer.py312.block_lowering import FrameState, _materialize_consts_and_globals
 from simple_trace.tracer.py312.context import LoweringContext
 from simple_trace.tracer.py312.decode import decode
 from simple_trace.tracer.py312.lower import lower
-from simple_trace.tracer.type_exprs import TracedProgram1
+from simple_trace.tracer.py312.early_ir import Global1, TracedProgram1
 
 import dis
 
@@ -518,7 +518,7 @@ def test_lower_builtin_call_returns_result() -> None:
 
     call_ops = [
         op for op in block.ops
-        if op.kind in (OpKind.CALL, OpKind.CALL_EXTERN)
+        if op.kind == OpKind.DYNAMIC_CALL
     ]
     assert len(call_ops) == 1
     assert isinstance(block.terminator, Return)
@@ -609,7 +609,7 @@ def test_lower_fast_self_method_call_returns_result() -> None:
 
     call_ops = [
         op for op in block.ops
-        if op.kind in (OpKind.CALL, OpKind.CALL_EXTERN)
+        if op.kind == OpKind.DYNAMIC_CALL
     ]
     assert len(call_ops) == 1
     assert isinstance(block.terminator, Return)
@@ -922,7 +922,7 @@ def test_materialize_globals_uses_dense_global_ids() -> None:
     context = LoweringContext(
         code=dummy.__code__,
         func=decode(dummy.__code__),
-        globals=(Global(id=0, name="abs", source=GlobalSource.BUILTIN, live=None),),
+        globals=(Global1(id=0, name="abs", source=GlobalSource.BUILTIN, live=None),),
         global_map={7: 0},
     )
     entry_state = EntryState(
@@ -946,7 +946,7 @@ def test_materialize_globals_uses_dense_global_ids_for_stack() -> None:
     context = LoweringContext(
         code=dummy.__code__,
         func=decode(dummy.__code__),
-        globals=(Global(id=0, name="abs", source=GlobalSource.BUILTIN, live=None),),
+        globals=(Global1(id=0, name="abs", source=GlobalSource.BUILTIN, live=None),),
         global_map={7: 0},
     )
     entry_state = EntryState(

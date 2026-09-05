@@ -3,8 +3,9 @@ from typing import Any
 import types
 
 from simple_trace.ir.ids import ConstId, GlobalId, OpId, ValueId
-from simple_trace.ir.ir import ConstKind, Constant, Global
+from simple_trace.ir.ir import ConstKind, Constant
 from simple_trace.tracer.py312.bytecode_types import BytecodeFunction
+from simple_trace.tracer.py312.early_ir import Global1
 
 
 # ------ Locals plus layout -------
@@ -42,7 +43,7 @@ class LoweringContext:
     consts: list[Constant] = field(default_factory=list)
     const_value_map: dict[ValueId, ConstId] = field(default_factory=dict)
     localsplus_layout: LocalsPlusLayout | None = None
-    globals: tuple[Global, ...] = ()
+    globals: tuple[Global1, ...] = ()
     global_map: dict[int, GlobalId] = field(default_factory=dict)
 
     _next_global_id: GlobalId = 0

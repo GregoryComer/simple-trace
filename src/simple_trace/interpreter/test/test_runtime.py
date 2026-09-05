@@ -2,9 +2,9 @@ from simple_trace.interpreter import Interpreter
 from simple_trace.ir.block import Block, Return
 from simple_trace.ir.ids import BlockId, FuncId, OpId, ValueId
 from simple_trace.ir.ir import FunctionParam, ParameterKind
-from simple_trace.ir.op import Op, OpKind
+from simple_trace.ir.op import DynamicCallExPayload, Op, OpKind
 from simple_trace.tracer.py312.lower import lower
-from simple_trace.tracer.type_exprs import TracedFunction1, TracedProgram1
+from simple_trace.tracer.py312.early_ir import TracedFunction1, TracedProgram1
 
 
 def _builtins_dict(fn):
@@ -157,9 +157,10 @@ def test_interpreter_runs_call_ex_with_star_args() -> None:
                 ops=(
                     Op(
                         id=OpId(0),
-                        kind=OpKind.CALL_EX,
+                        kind=OpKind.DYNAMIC_CALL_EX,
                         results=(result,),
                         args=(callee, args_pack),
+                        payload=DynamicCallExPayload(),
                     ),
                 ),
                 terminator=Return(result),
@@ -202,9 +203,10 @@ def test_interpreter_runs_call_ex_with_star_args_and_kwargs() -> None:
                 ops=(
                     Op(
                         id=OpId(0),
-                        kind=OpKind.CALL_EX,
+                        kind=OpKind.DYNAMIC_CALL_EX,
                         results=(result,),
                         args=(callee, args_pack, kwargs_pack),
+                        payload=DynamicCallExPayload(),
                     ),
                 ),
                 terminator=Return(result),

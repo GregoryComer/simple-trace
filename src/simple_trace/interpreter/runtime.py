@@ -11,7 +11,6 @@ from typing import Any
 from simple_trace.ir.block import Block, BlockTarget, Branch, Jump, Return, Trap
 from simple_trace.ir.ids import BlockId, ConstId, FuncId, GlobalId, ValueId
 from simple_trace.ir.ir import (
-    Global,
     GlobalSource,
     ParameterKind,
 )
@@ -19,18 +18,19 @@ from simple_trace.ir.op import (
     AttrPayload,
     BinaryOpKind,
     BinaryOpPayload,
-    CallPayload,
     CellPayload,
     CompareOpKind,
     CompareOpPayload,
     ConstPayload,
     ContainsPayload,
+    DynamicCallExPayload,
+    DynamicCallPayload,
     GlobalPayload,
     Op,
     OpKind,
     UnpackExPayload,
 )
-from simple_trace.tracer.type_exprs import TracedFunction1, TracedProgram1
+from simple_trace.tracer.py312.early_ir import Global1, TracedFunction1, TracedProgram1
 
 """
 Test interpreter. Note that this interpreter exists primarily for progressive testing 
@@ -108,7 +108,7 @@ class Interpreter:
         self._functions_by_name: dict[str, TracedFunction1] = {}
         self._blocks_by_func: dict[FuncId, dict[BlockId, Block]] = {}
         self._consts_by_func: dict[FuncId, dict[ConstId, Any]] = {}
-        self._globals_by_func: dict[FuncId, dict[GlobalId, Global]] = {}
+        self._globals_by_func: dict[FuncId, dict[GlobalId, Global1]] = {}
         self._lowered_code_by_code: dict[types.CodeType, TracedFunction1] = {}
         self._next_dynamic_func_id = 0
 
@@ -434,28 +434,27 @@ class Interpreter:
             self._store_single_result(frame, op, isinstance(lhs, rhs))
             return
 
-        if op.kind == OpKind.CALL:
-            payload = self._expect_payload(op, CallPayload) if op.payload is not None else CallPayload()
+        if op.kind == OpKind.DYNAMIC_CALL:
+            payload = self._expect_payload(op, DynamicCallPayload)
             callee, argv = self._resolve_call(frame, op)
             kw_count = len(payload.kw_names)
             if kw_count > len(argv):
                 raise RuntimeError(
-                    f"CALL keyword payload has {kw_count} names for only {len(argv)} values"
+                    f"DYNAMIC_CALL keyword payload has {kw_count} names for only {len(argv)} values"
                 )
             positional = argv[:-kw_count] if kw_count else argv
             keyword_vals = argv[-kw_count:] if kw_count else ()
             kwargs = dict(zip(payload.kw_names, keyword_vals))
             self._store_single_result(frame, op, self._invoke_callable(callee, positional, kwargs))
             return
-        if op.kind == OpKind.CALL_EX:
+        if op.kind == OpKind.DYNAMIC_CALL_EX:
+            self._expect_payload(op, DynamicCallExPayload)
             callee, args_pack, kwargs_map = self._resolve_call_ex(frame, op)
             self._store_single_result(frame, op, self._invoke_callable(callee, args_pack, kwargs_map))
             return
         if op.kind == OpKind.MAKE_FUNCTION:
             self._store_single_result(frame, op, self._make_function(frame, op))
             return
-        if op.kind == OpKind.CALL_EXTERN:
-            raise NotImplementedError("CALL_EXTERN interpretation is not supported yet")
         if op.kind == OpKind.GET_ATTR:
             payload = self._expect_payload(op, AttrPayload)
             (arg,) = op.args
@@ -514,6 +513,8 @@ class Interpreter:
             OpKind.DEL_ATTR,
             OpKind.DEL_ITEM,
             OpKind.UNARY_OP,
+            OpKind.STATIC_CALL,
+            OpKind.STATIC_CALL_EX,
         }:
             raise NotImplementedError(f"{op.kind} interpretation is not supported yet")
 
@@ -526,7 +527,7 @@ class Interpreter:
 
     def _resolve_call(self, frame: _Frame, op: Op) -> tuple[Any, tuple[Any, ...]]:
         if not op.args:
-            raise RuntimeError("CALL op has no callee operand")
+            raise RuntimeError("DYNAMIC_CALL op has no callee operand")
 
         callee = self._get_value(frame, op.args[0])
 
@@ -542,7 +543,7 @@ class Interpreter:
     def _resolve_call_ex(self, frame: _Frame, op: Op) -> tuple[Any, tuple[Any, ...], dict[str, Any]]:
         if len(op.args) not in (2, 3):
             raise RuntimeError(
-                f"CALL_EX expected 2 or 3 operands, got {len(op.args)}"
+                f"DYNAMIC_CALL_EX expected 2 or 3 operands, got {len(op.args)}"
             )
 
         callee = self._get_value(frame, op.args[0])

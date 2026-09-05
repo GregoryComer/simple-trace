@@ -10,10 +10,10 @@ from simple_trace.tracer.py312.context import LoweringContext
 from simple_trace.tracer.py312.block_analysis import build_localsplus_layout, find_entry_states
 from simple_trace.tracer.py312.block_lowering import FrameState, lower_block
 from simple_trace.tracer.py312.type_inference import infer_types, resolve_live_object_type
-from simple_trace.tracer.type_exprs import TracedFunction1, TracedProgram1, TracerType
+from simple_trace.tracer.py312.early_ir import Global1, TracedFunction1, TracedProgram1, TracerType
 
 from ...ir.block import Block
-from ...ir.ir import ConstKind, Constant, FunctionParam, Global, GlobalSource, ParameterKind
+from ...ir.ir import ConstKind, Constant, FunctionParam, GlobalSource, ParameterKind
 from .decode import decode
 
 
@@ -257,7 +257,7 @@ def _build_globals(
     context: LoweringContext,
     live_globals: dict[str, object],
     live_builtins: dict[str, object],
-) -> tuple[tuple[Global, ...], dict[int, GlobalId]]:
+) -> tuple[tuple[Global1, ...], dict[int, GlobalId]]:
     """
     Capture referenced globals from the provided live environment.
     Returns a tuple of captured globals and a mapping of co_names index to GlobalId.
@@ -275,7 +275,7 @@ def _build_globals(
                 case "LOAD_GLOBAL":
                     used_globals.add(ins.arg >> 1)
     
-    def build_global(index: int) -> Global:
+    def build_global(index: int) -> Global1:
         name = code.co_names[index]
         source: GlobalSource | None = None
         obj: object | None = None
@@ -291,7 +291,7 @@ def _build_globals(
         
         global_id = context.take_global_id()
         mapping[index] = global_id
-        return Global(
+        return Global1(
             id=global_id,
             name=name,
             source=source,

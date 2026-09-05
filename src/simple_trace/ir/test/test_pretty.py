@@ -1,5 +1,5 @@
 from simple_trace.ir.block import Block, BlockParam, BlockTarget, Branch, Return
-from simple_trace.ir.ids import BlockId, FuncId, ValueId
+from simple_trace.ir.ids import BlockId, FuncId, NamespaceId, ValueId
 from simple_trace.ir.ir import FunctionParam, ParameterKind, TracedFunction
 from simple_trace.ir.op import Op, OpId, OpKind
 from simple_trace.ir.pretty_print import PrettyPrintOptions, format_function
@@ -27,6 +27,7 @@ def test_format_function_from_current_lowering() -> None:
 def test_format_function_with_branch_and_block_params() -> None:
     func = TracedFunction(
         id=FuncId(0),
+        namespace=NamespaceId(0),
         qualname="choose",
         filename=None,
         firstlineno=None,

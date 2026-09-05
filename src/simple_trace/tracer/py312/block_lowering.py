@@ -3,7 +3,7 @@ import copy
 
 from simple_trace.ir.block import Block, BlockParam, BlockTarget, Branch, Jump, Return, Terminator
 from simple_trace.ir.ir import ConstKind
-from simple_trace.ir.op import AttrPayload, BinaryOpKind, BinaryOpPayload, CallPayload, CellPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, GlobalPayload, Op, OpKind, UnpackExPayload
+from simple_trace.ir.op import AttrPayload, BinaryOpKind, BinaryOpPayload, CellPayload, CompareOpKind, CompareOpPayload, ConstPayload, ContainsPayload, DynamicCallExPayload, DynamicCallPayload, GlobalPayload, Op, OpKind, UnpackExPayload
 from simple_trace.tracer.py312.block_analysis import ConstToken, EntrySlot, EntryState, GlobalToken, KnownValue, SlotKind
 from simple_trace.tracer.py312.bytecode_types import BytecodeBlock
 from simple_trace.tracer.py312.context import CellSlotRef, LoweringContext
@@ -264,10 +264,10 @@ def lower_block(
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
-                    kind = OpKind.CALL,
+                    kind = OpKind.DYNAMIC_CALL,
                     results = (res,),
                     args = (callable, *args),
-                    payload = CallPayload(pending_kw_names),
+                    payload = DynamicCallPayload(pending_kw_names),
                 ))
                 pending_kw_names = ()
                 state.stack.append(res)
@@ -288,9 +288,10 @@ def lower_block(
 
                 out_ops.append(Op(
                     id = context.take_op_id(),
-                    kind = OpKind.CALL_EX,
+                    kind = OpKind.DYNAMIC_CALL_EX,
                     results = (res,),
                     args = op_args,
+                    payload = DynamicCallExPayload(),
                 ))
                 state.stack.append(res)
 

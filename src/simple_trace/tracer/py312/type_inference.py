@@ -3,10 +3,10 @@ from typing import Any
 from simple_trace.ir import type_exprs
 from simple_trace.ir.block import Block, BlockTarget, Branch, Jump, Return, Trap
 from simple_trace.ir.ids import BlockId, ValueId
-from simple_trace.ir.ir import Constant, Global, ParameterKind
+from simple_trace.ir.ir import Constant, ParameterKind
 from simple_trace.ir.op import ConstPayload, GlobalPayload, Op, OpKind
 from simple_trace.ir.type_exprs import Bottom, CallableRef, ClassObject, InstanceOf, ModuleRef, merge_type_expr
-from simple_trace.tracer.type_exprs import TracedFunction1, TracerType
+from simple_trace.tracer.py312.early_ir import TracedFunction1, TracerType
 
 import functools
 import types

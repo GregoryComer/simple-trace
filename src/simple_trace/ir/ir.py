@@ -4,7 +4,7 @@ import types
 from typing import Any, Literal, Never
 
 from .block import Block
-from .ids import BlockId, ConstId, FuncId, GlobalId, TypeId, ValueId
+from .ids import BlockId, ConstId, ExternId, FuncId, GlobalId, NamespaceId, ObjectId, TypeId, ValueId
 from .provenance import SourceRange
 from .type_exprs import TypeExpr
 from .types import IRType
@@ -79,10 +79,31 @@ class ConstKind(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class FuncConstant:
+    id: FuncId
+
+
+type ConstValue = (
+    None
+    | bool
+    | int
+    | float
+    | complex
+    | str
+    | bytes
+    | types.EllipsisType
+    | tuple[ConstValue, ...]
+    | frozenset[ConstValue]
+    | types.CodeType
+    | FuncConstant
+)
+
+
+@dataclass(frozen=True, slots=True)
 class Constant:
     id: ConstId
     kind: ConstKind
-    value: Any
+    value: ConstValue
 
 
 class GlobalSource(StrEnum):
@@ -91,11 +112,34 @@ class GlobalSource(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class ConstBinding:
+    id: ConstId
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectBinding:
+    id: ObjectId
+
+
+@dataclass(frozen=True, slots=True)
+class TypeBinding:
+    id: TypeId
+
+
+@dataclass(frozen=True, slots=True)
+class ExternBinding:
+    id: ExternId
+
+
+type GlobalBinding = ConstBinding | ObjectBinding | FuncConstant | TypeBinding | ExternBinding
+
+
+@dataclass(frozen=True, slots=True)
 class Global:
     id: GlobalId
     name: str
     source: GlobalSource   # global or builtin
-    live: object
+    binding: GlobalBinding
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,10 +148,31 @@ class CellInit:
     param_index: int | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class TracedNamespace:
+    id: NamespaceId
+    name: str
+    subnamespaces: tuple[NamespaceId, ...]
+    functions: tuple[FuncId, ...]
+    types: tuple[TypeId, ...]
+    globals: tuple[Global, ...]
+    consts: tuple[Constant, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ExternNamespace:
+    id: NamespaceId
+    name: str
+
+
+type Namespace = TracedNamespace | ExternNamespace
+
+
 @dataclass(slots=True)
 class TracedFunction2:
     """ Represents a traced python function. """
     id: FuncId
+    namespace: NamespaceId
     qualname: str
     filename: str | None
     firstlineno: int | None
@@ -119,7 +184,6 @@ class TracedFunction2:
     flags: FunctionFlags = FunctionFlags.NONE
     source_range: SourceRange | None = None
     consts: tuple[Constant, ...] = ()
-    globals: tuple[Global, ...] = ()
     value_types: dict[ValueId, TypeExpr[TypeId, Never]] = field(default_factory=dict)
 
 TracedFunction = TracedFunction2
@@ -129,6 +193,8 @@ TracedFunction = TracedFunction2
 class TracedProgram2:
     """ Top-level type for a traced program. """
     entry_function: FuncId
+    root_namespace: NamespaceId
+    namespaces: dict[NamespaceId, Namespace]
     functions: dict[FuncId, TracedFunction2]
 
 

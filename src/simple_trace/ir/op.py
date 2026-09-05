@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 
-from .ids import ConstId, GlobalId, OpId, ValueId
+from .ids import ConstId, ExternId, FuncId, GlobalId, OpId, ValueId
 
 
 class OpKind(StrEnum):
@@ -49,9 +49,10 @@ class OpKind(StrEnum):
     COMPARE_OP = "compare_op"
 
     # Calls
-    CALL = "call"
-    CALL_EX = "call_ex"
-    CALL_EXTERN = "call_extern"
+    STATIC_CALL = "static_call"
+    DYNAMIC_CALL = "dynamic_call"
+    STATIC_CALL_EX = "static_call_ex"
+    DYNAMIC_CALL_EX = "dynamic_call_ex"
 
     # Misc
     CONST = "const"
@@ -101,8 +102,37 @@ class CompareOpKind(IntEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class CallPayload:
+class DynamicCallPayload:
     kw_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class DynamicCallExPayload:
+    pass
+
+
+@dataclass(frozen=True, slots=True)
+class TracedTarget:
+    id: FuncId
+
+
+@dataclass(frozen=True, slots=True)
+class ExternTarget:
+    id: ExternId
+
+
+type CallTarget = TracedTarget | ExternTarget
+
+
+@dataclass(frozen=True, slots=True)
+class StaticCallPayload:
+    target: CallTarget
+    kw_names: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class StaticCallExPayload:
+    target: CallTarget
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,12 +169,15 @@ class UnpackExPayload:
 type Payload = (
     AttrPayload
     | BinaryOpPayload
-    | CallPayload
     | CellPayload
     | CompareOpPayload
     | ContainsPayload
     | ConstPayload
+    | DynamicCallExPayload
+    | DynamicCallPayload
     | GlobalPayload
+    | StaticCallExPayload
+    | StaticCallPayload
     | UnpackExPayload
 )
 
