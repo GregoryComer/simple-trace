@@ -1,6 +1,8 @@
 import types
 from dataclasses import replace
 
+import torch
+
 from simple_trace.interpreter import Interpreter
 from simple_trace.ir.block import Branch, Jump, Return
 from simple_trace.ir.ids import FuncId
@@ -1478,4 +1480,20 @@ def test_lower_captures_global_python_helper_call_target() -> None:
 
     assert len(program.functions) == 2
     assert interp.run_entry((3,)) == 4
+
+
+def test_lower_and_interpret_tensor_add_relu() -> None:
+    def forward(x, y):
+        return torch.nn.functional.relu(x + y)
+
+    a = torch.tensor([-1.0, 2.0, -3.0])
+    b = torch.tensor([0.5, -1.0, 1.0])
+
+    result = _lower_and_run(
+        forward,
+        args=(a, b),
+        allowed_callables=(torch.nn.functional.relu,),
+    )
+
+    assert torch.equal(result, torch.nn.functional.relu(a + b))
 

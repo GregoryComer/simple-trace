@@ -52,6 +52,8 @@ def _make_program() -> TracedProgram2:
         root_namespace=NamespaceId(0),
         namespaces={NamespaceId(0): _make_namespace()},
         functions={FuncId(0): _make_func()},
+        externs={},
+        types={},
     )
 
 

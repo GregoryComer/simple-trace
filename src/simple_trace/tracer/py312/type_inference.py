@@ -4,12 +4,14 @@ from simple_trace.ir import type_exprs
 from simple_trace.ir.block import Block, BlockTarget, Branch, Jump, Return, Trap
 from simple_trace.ir.ids import BlockId, ValueId
 from simple_trace.ir.ir import Constant, ParameterKind
-from simple_trace.ir.op import ConstPayload, GlobalPayload, Op, OpKind
+from simple_trace.ir.op import AttrPayload, ConstPayload, GlobalPayload, Op, OpKind
 from simple_trace.ir.type_exprs import Bottom, CallableRef, ClassObject, InstanceOf, ModuleRef, merge_type_expr
 from simple_trace.tracer.py312.early_ir import TracedFunction1, TracerType
 
 import functools
 import types
+
+import torch
 
 type PredsDict = dict[BlockId, list[tuple[BlockId, BlockTarget]]]
 
@@ -48,6 +50,61 @@ def infer_types(
                 func.value_types[result_id] = result_type
         
         worklist.update(block.successors())
+
+
+def resolve_getattr_type(obj_type: TracerType, attr: str, receiver: ValueId) -> TracerType:
+    """
+    Return the type of an attr read.
+    """
+    match obj_type:
+        case ModuleRef(module=module):
+            return resolve_live_object_type(getattr(module, attr))
+        case ClassObject(cls=cls):
+            return resolve_live_object_type(getattr(cls, attr))
+        case InstanceOf(cls=cls):
+            return _resolve_instance_attr(cls, attr, receiver)
+        case type_exprs.Union(members=members):
+            return functools.reduce(
+                merge_type_expr,
+                (resolve_getattr_type(member, attr, receiver) for member in members),
+            )
+        case _:
+            return type_exprs.Any()
+
+
+def _resolve_instance_attr(cls: type, attr: str, receiver: ValueId) -> TracerType:
+    # Bail if custom getattribute
+    if cls.__getattribute__ is not object.__getattribute__:
+        return type_exprs.Any()
+
+    if getattr(cls, "__getattr__", None) is not None:
+        if issubclass(cls, torch.nn.Module):
+            return _resolve_nn_module_attr(cls, attr, receiver)
+        return type_exprs.Any()
+
+    for base in cls.__mro__:
+        if attr in base.__dict__:
+            raw = base.__dict__[attr]
+            break
+    else:
+        return type_exprs.Any()
+
+    if isinstance(raw, staticmethod):
+        return CallableRef(raw.__func__, bound_self=None)
+    if isinstance(raw, classmethod):
+        # TODO: this should bind to the class (type(receiver)), not a ValueId - bound_self
+        # doesn't currently have a way to express "bound to a class" rather than a value.
+        return CallableRef(raw.__func__, bound_self=None)
+    if callable(raw):
+        return CallableRef(raw, bound_self=receiver)
+    if hasattr(raw, "__get__"):
+        return type_exprs.Any()
+
+    return resolve_live_object_type(raw)
+
+
+def _resolve_nn_module_attr(cls: type, attr: str, receiver: ValueId) -> TracerType:
+    raise NotImplementedError
 
 
 def resolve_live_object_type(obj: object) -> TracerType:
@@ -107,7 +164,9 @@ def _infer_op_result_types(
         case OpKind.GLOBAL:
             assert(isinstance(op.payload, GlobalPayload))
             return [resolve_live_object_type(func.globals[op.payload.id].live)]
-            pass
+        case OpKind.GET_ATTR:
+            assert(isinstance(op.payload, AttrPayload))
+            return [resolve_getattr_type(in_types[0], op.payload.name, op.args[0])]
         case OpKind.MAKE_TUPLE:
             return [InstanceOf(tuple)]
         case OpKind.MAKE_LIST:

@@ -134,6 +134,27 @@ class ExternBinding:
 type GlobalBinding = ConstBinding | ObjectBinding | FuncConstant | TypeBinding | ExternBinding
 
 
+class ExternKind(StrEnum):
+    FUNCTION = "function"
+    CONSTANT = "constant"
+
+
+@dataclass(frozen=True, slots=True)
+class ExternSymbol:
+    id: ExternId
+    name: str
+    kind: ExternKind
+
+
+@dataclass(frozen=True, slots=True)
+class ExternTypeRef:
+    id: TypeId
+    name: str
+
+
+type TypeDef = ExternTypeRef
+
+
 @dataclass(frozen=True, slots=True)
 class Global:
     id: GlobalId
@@ -196,6 +217,8 @@ class TracedProgram2:
     root_namespace: NamespaceId
     namespaces: dict[NamespaceId, Namespace]
     functions: dict[FuncId, TracedFunction2]
+    externs: dict[ExternId, ExternSymbol]
+    types: dict[TypeId, TypeDef]
 
 
 TracedProgram = TracedProgram2
